@@ -210,7 +210,7 @@ export const tools = [
   {
     name: 'schedule_publication',
     description:
-      'Ustawia termin publikacji (ISO 8601 z przesunięciem strefy, np. 2026-10-15T18:00:00+02:00). Bez channel ustawia termin całej publikacji i wszystkich nieopublikowanych kanałów; z channel zmienia termin jednego kanału roboczego albo już zatwierdzonego (zatwierdzenie zostaje, zmiana trafia do historii). Termin w przeszłości albo „teraz” wypuszcza zatwierdzony artykuł na stronie w ciągu minuty. Opublikowanego i pominiętego kanału nie przestawia. Opcjonalnie zmienia nazwę.',
+      'Ustawia termin publikacji (ISO 8601 z przesunięciem strefy, np. 2026-10-15T18:00:00+02:00). Bez channel ustawia termin całej publikacji i wszystkich nieopublikowanych kanałów; z channel zmienia termin jednego kanału roboczego albo już zatwierdzonego (zatwierdzenie zostaje, zmiana trafia do historii). Przyspieszenie terminu zatwierdzonego kanału (np. artykuł „teraz”, co wypuszcza go na stronie w ciągu minuty) wymaga ownerApproval, czyli dosłownej odpowiedzi właściciela; przesunięcie na później nie. Dotyczy to też ustawiania terminu bez channel. Opublikowanego i pominiętego kanału nie przestawia. Opcjonalnie zmienia nazwę.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -218,19 +218,21 @@ export const tools = [
         plannedAt: { type: 'string' },
         channel: channelEnum,
         title: { type: 'string' },
+        ownerApproval: { type: 'string', description: 'Dosłowna odpowiedź właściciela; wymagana, gdy przyspieszasz termin zatwierdzonego kanału' },
       },
       required: ['publicationId'],
     },
     scope: 'draft',
     run: async (db, owner, args) => {
       const id = uuid.parse(args.publicationId);
+      const ownerApproval = z.string().trim().min(2).max(500).optional().parse(args.ownerApproval);
       const plannedAt = args.plannedAt === undefined ? undefined : new Date(z.string().datetime({ offset: true }).parse(args.plannedAt)).toISOString();
       let p = await publicationView(db, owner, id);
       if (args.channel) {
-        if (plannedAt) p = await rescheduleChannel(db, owner, p, args.channel, plannedAt);
+        if (plannedAt) p = await rescheduleChannel(db, owner, p, args.channel, plannedAt, { ownerApproval });
         else if (!p.items.some((i) => i.channel === args.channel)) fail(404, 'Ta publikacja nie ma takiego kanału');
       } else if (plannedAt) {
-        p = await updatePublication(db, owner, id, { expectedRevision: p.revision, plannedAt });
+        p = await updatePublication(db, owner, id, { expectedRevision: p.revision, plannedAt }, { actor: 'agent', guardApproved: true, ownerApproval });
       }
       if (args.title) p = await updatePublication(db, owner, id, { expectedRevision: p.revision, title: String(args.title) });
       return json({ id: p.id, title: p.title, plannedAt: p.plannedAt, channels: p.items.map((i) => ({ channel: i.channel, status: i.status, plannedAt: i.plannedAt })) });
@@ -295,7 +297,7 @@ export const tools = [
   {
     name: 'update_graphic',
     description:
-      'Uzupełnia grafikę kanału publikacji: nagłówek (title), opis (body, krótki: render_graphics zgłosi, ile wierszy mieści układ), podtytuł (subtitle), zdjęcie (photoAssetId z list_photos, null usuwa), kompozycję (visualStyle), układ (designVariant: numer z pola layouts, ustawia też kompozycję) skrót rywala na tarczy (opponentShort, do 8 znaków, tylko zapowiedź i wynik meczu; Studio zgaduje go z nazwy rywala, gdy w bibliotece nie ma jego herbu — popraw, gdy właściciel poda właściwy), numer zawodnika (number, 1–3 cyfry, pusty ciąg czyści; tylko grafika zawodnika albo kompozycja Koszulka) albo daty terminarza (schedule: lista {date ISO z przesunięciem strefy, opponent, round?}, zastępuje całą listę i układa ją wg daty; date: główny termin grafiki, domyślnie najwcześniejsza data z listy; tylko grafika Terminarz). index = numer grafiki w zestawie (1 = okładka). Zwraca, co jeszcze trzeba poprawić. Zatwierdzenia robi accept_publication po akceptacji właściciela.',
+      'Uzupełnia grafikę kanału publikacji: nagłówek (title), opis (body, krótki: render_graphics zgłosi, ile wierszy mieści układ), podtytuł (subtitle), zdjęcie (photoAssetId z list_photos, null usuwa), kompozycję (visualStyle), układ (designVariant: numer z pola layouts, ustawia też kompozycję), skrót rywala na tarczy (opponentShort, do 8 znaków, tylko zapowiedź i wynik meczu; Studio zgaduje go z nazwy rywala, gdy w bibliotece nie ma jego herbu — popraw, gdy właściciel poda właściwy), numer zawodnika (number, 1–3 cyfry, pusty ciąg czyści; tylko grafika zawodnika albo kompozycja Koszulka) albo daty terminarza (schedule: lista {date ISO z przesunięciem strefy, opponent, round?}, zastępuje całą listę i układa ją wg daty; date: główny termin grafiki, domyślnie najwcześniejsza data z listy; tylko grafika Terminarz). index = numer grafiki w zestawie (1 = okładka). Zwraca, co jeszcze trzeba poprawić. Zatwierdzenia robi accept_publication po akceptacji właściciela.',
     inputSchema: {
       type: 'object',
       properties: {

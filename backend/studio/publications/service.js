@@ -441,7 +441,12 @@ async function bump(tx, owner, id, expectedRevision, data) {
   if (!updated.count) fail(409, 'Publikacja zmieniła się na innym urządzeniu albo jest zarchiwizowana. Odśwież widok.');
 }
 
-export async function updatePublication(db, owner, id, input) {
+/**
+ * `meta` is for changes made by an agent: `actor` writes a `rescheduled` event on every approved channel that moves, and
+ * `guardApproved` refuses (409) to bring an approved channel's date forward without the owner's verbatim `ownerApproval`.
+ * Both run inside the same transaction as the change.
+ */
+export async function updatePublication(db, owner, id, input, meta = {}) {
   const data = updateInput.parse(input);
   const current = await db.studioPublication.findFirst({ where: { id, ownerId: owner } });
   if (!current) fail(404, 'Publikacja nie istnieje');
@@ -455,6 +460,13 @@ export async function updatePublication(db, owner, id, input) {
     });
     // The calendar shows channels, so the publication date is the date of every channel not yet published.
     // A single channel can still be moved on its own afterwards.
+    if (target && (meta.actor || meta.guardApproved)) {
+      const approved = await tx.studioPublicationItem.findMany({ where: { publicationId: id, status: 'approved' }, select: { id: true, plannedAt: true } });
+      if (meta.guardApproved && !meta.ownerApproval && approved.some((i) => i.plannedAt && target < i.plannedAt))
+        fail(409, 'Część kanałów jest już zatwierdzona: przyspieszenie ich terminu wymaga ownerApproval (dosłowna odpowiedź właściciela).');
+      if (meta.actor)
+        for (const i of approved) await event(tx, i.id, 'rescheduled', meta.actor, { from: i.plannedAt?.toISOString() ?? null, to: target.toISOString(), ...(meta.ownerApproval ? { ownerApproval: meta.ownerApproval } : {}) });
+    }
     if (target)
       await tx.studioPublicationItem.updateMany({
         where: { publicationId: id, status: { notIn: ['published', 'skipped'] } },
@@ -483,9 +495,15 @@ export async function confirmFacts(db, owner, id, expectedRevision) {
   return publicationView(db, owner, id);
 }
 
-export async function archivePublication(db, owner, id, archived) {
-  const updated = await db.studioPublication.updateMany({ where: { id, ownerId: owner }, data: { status: archived ? 'archived' : 'draft', revision: { increment: 1 } } });
-  if (!updated.count) fail(404, 'Publikacja nie istnieje');
+/** `onlyDraftItems`: archive only while every channel is still a draft or skipped, checked in the same statement (an approval in between wins). */
+export async function archivePublication(db, owner, id, archived, { onlyDraftItems = false } = {}) {
+  const updated = await db.studioPublication.updateMany({
+    where: { id, ownerId: owner, ...(onlyDraftItems ? { items: { none: { status: { notIn: ['draft', 'skipped'] } } } } : {}) },
+    data: { status: archived ? 'archived' : 'draft', revision: { increment: 1 } },
+  });
+  if (updated.count) return;
+  if (onlyDraftItems && (await db.studioPublication.findFirst({ where: { id, ownerId: owner }, select: { id: true } }))) fail(409, 'Któryś kanał jest już zatwierdzony albo opublikowany — nie archiwizuję. Odśwież widok.');
+  fail(404, 'Publikacja nie istnieje');
 }
 
 async function findItem(db, owner, pubId, itemId) {
@@ -511,6 +529,8 @@ const itemInput = z
     plannedAt: z.string().datetime().nullable().optional(),
     format: z.string().max(20).optional(),
     status: z.enum(['draft', 'skipped']).optional(),
+    // Agent only: the owner's verbatim OK for bringing the date of an approved channel forward (kept in the history).
+    ownerApproval: z.string().trim().min(2).max(500).optional(),
   })
   .strict();
 
@@ -532,6 +552,9 @@ export async function updateItem(db, owner, pubId, itemId, input, actor = 'owner
     });
     if (changed) await event(tx, item.id, 'copy', actor, { origin: data.copyOrigin || 'manual' });
     if (data.status) await event(tx, item.id, data.status === 'skipped' ? 'skipped' : 'reopened', actor);
+    // An approval stays when only the date moves; the history shows who moved it, from when to when.
+    if (data.plannedAt !== undefined && item.status === 'approved' && actor !== 'owner')
+      await event(tx, item.id, 'rescheduled', actor, { from: item.plannedAt?.toISOString() ?? null, to: data.plannedAt, ...(data.ownerApproval ? { ownerApproval: data.ownerApproval } : {}) });
   });
   return publicationView(db, owner, pubId);
 }

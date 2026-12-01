@@ -123,3 +123,28 @@ describe('update_graphic: shirt number', () => {
     expect(updateProject).not.toHaveBeenCalled();
   });
 });
+
+describe('update_graphic: terminarz details', () => {
+  beforeEach(() => vi.mocked(updateProject).mockClear());
+  const list = (...dates) => dates.map((date, i) => ({ date, opponent: `Rywal ${i + 1}` }));
+
+  it('refreshes an auto-derived main date when the list is replaced, but keeps one set by hand', async () => {
+    state.view = view('schedule');
+    await updateChannelGraphic({}, 'owner', input({ schedule: list('2026-12-13T14:00:00+01:00') }));
+    const first = state.saved;
+    expect(first.content.date).toBe('2026-12-13T14:00:00+01:00');
+    state.view = { ...view('schedule'), payload: first };
+    await updateChannelGraphic({}, 'owner', input({ schedule: list('2026-12-06T18:00:00+01:00', '2026-12-13T14:00:00+01:00') }));
+    expect(state.saved.content.date).toBe('2026-12-06T18:00:00+01:00');
+    state.view = { ...view('schedule'), payload: { ...first, content: { ...first.content, date: '2026-11-30T10:00:00+01:00' } } };
+    await updateChannelGraphic({}, 'owner', input({ schedule: list('2026-12-06T18:00:00+01:00') }));
+    expect(state.saved.content.date).toBe('2026-11-30T10:00:00+01:00');
+  });
+
+  it.each(['0000-01-01T00:00:00+01:00', '2019-12-31T23:59:59+01:00', '2100-01-01T12:00:00+01:00'])('rejects the date %s as out of range', async (date) => {
+    state.view = view('schedule');
+    await expect(updateChannelGraphic({}, 'owner', input({ schedule: list(date) }))).rejects.toThrow(/2020–2099/);
+    await expect(updateChannelGraphic({}, 'owner', input({ date }))).rejects.toThrow(/2020–2099/);
+    expect(updateProject).not.toHaveBeenCalled();
+  });
+});

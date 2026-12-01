@@ -33,6 +33,12 @@ export async function listPhotos(db, owner, { query = '', limit = 8 } = {}) {
   };
 }
 
+// ISO 8601 with a zone offset, in a sane range (rules out year 0000 and similar slips).
+const isoDate = z
+  .string()
+  .datetime({ offset: true })
+  .refine((v) => Date.parse(v) >= Date.UTC(2020, 0, 1) && Date.parse(v) < Date.UTC(2100, 0, 1), 'Data poza zakresem 2020–2099');
+
 const graphicInput = z
   .object({
     publicationId: z.string().uuid(),
@@ -47,11 +53,11 @@ const graphicInput = z
     designVariant: z.number().int().min(1).max(10).optional(),
     // Terminarz: the dates the graphic lists (replaces the whole list, kept in date order) and its main date and time.
     schedule: z
-      .array(z.object({ date: z.string().datetime({ offset: true }), opponent: z.string().trim().min(1).max(100), round: z.string().trim().max(30).default('') }).strict())
+      .array(z.object({ date: isoDate, opponent: z.string().trim().min(1).max(100), round: z.string().trim().max(30).default('') }).strict())
       .min(1)
       .max(60)
       .optional(),
-    date: z.string().datetime({ offset: true }).optional(),
+    date: isoDate.optional(),
     // Shirt number on a player graphic or a jersey composition; an empty string clears it.
     number: z.string().trim().regex(/^\d{1,3}$/).or(z.literal('')).optional(),
     // Text on the neutral rival shield when the library has no logo of this rival; Studio guesses it from the name.
@@ -112,10 +118,13 @@ export async function updateChannelGraphic(db, owner, input) {
   }
   if (a.schedule !== undefined || a.date !== undefined) {
     if (postType(payload.postType)?.id !== 'schedule') fail(422, 'Daty przyjmuje tylko grafika Terminarz');
+    const earliest = (list) => (list?.length ? [...list].sort((x, y) => Date.parse(x.date) - Date.parse(y.date))[0].date : undefined);
+    const before = earliest(payload.content.schedule);
     if (a.schedule !== undefined) payload.content.schedule = [...a.schedule].sort((x, y) => Date.parse(x.date) - Date.parse(y.date));
     if (a.date !== undefined) payload.content.date = a.date;
-    // The graphic needs one main date and time: without one given, the earliest listed date is used.
-    else if (!payload.content.date && payload.content.schedule?.length) payload.content.date = payload.content.schedule[0].date;
+    // The graphic needs one main date and time: without one given, the earliest listed date is used (also when the
+    // list is replaced and the main date was only the earliest of the old list; a date set by hand stays).
+    else if (!payload.content.date || payload.content.date === before) payload.content.date = earliest(payload.content.schedule) ?? payload.content.date;
   }
   if (a.number !== undefined) {
     if (postType(payload.postType)?.family !== 'player' && payload.visualStyle !== 'jersey') fail(422, 'Ta grafika nie ma numeru zawodnika');

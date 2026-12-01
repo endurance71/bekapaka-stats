@@ -3,24 +3,26 @@
 import { fail } from '../config.js';
 import { archivePublication, publicationView, updateItem } from '../publications/service.js';
 
-/** Moves one channel to `plannedAt` (ISO string). Drafts and approved channels may move; published and skipped ones may not. */
-export async function rescheduleChannel(db, owner, publication, channel, plannedAt, actor = 'agent') {
+/**
+ * Moves one channel to `plannedAt` (ISO string). Drafts and approved channels may move; published and skipped ones may not.
+ * Bringing the date of an approved channel forward (an approved article then goes live earlier than the owner agreed)
+ * needs the owner's verbatim `ownerApproval`; moving it later does not. The history gets a `rescheduled` event (in updateItem).
+ */
+export async function rescheduleChannel(db, owner, publication, channel, plannedAt, { actor = 'agent', ownerApproval } = {}) {
   const item = publication.items.find((i) => i.channel === channel);
   if (!item) fail(404, 'Ta publikacja nie ma takiego kanału');
   if (!['draft', 'approved'].includes(item.status)) fail(409, `Kanał ma status „${item.status}” — agent może przestawiać tylko robocze i zatwierdzone kanały`);
-  const before = item.plannedAt;
-  const view = await updateItem(db, owner, publication.id, item.id, { expectedRevision: item.revision, plannedAt }, actor);
-  // An approval stays; the owner's OK covers the content, and the history shows who moved the date.
-  if (item.status === 'approved') await db.studioPublishEvent.create({ data: { itemId: item.id, action: 'rescheduled', actor, payload: { from: before ?? null, to: plannedAt } } });
-  return view;
+  if (item.status === 'approved' && item.plannedAt && Date.parse(plannedAt) < Date.parse(item.plannedAt) && !ownerApproval)
+    fail(409, 'Kanał jest zatwierdzony: przyspieszenie jego terminu wymaga ownerApproval (dosłowna odpowiedź właściciela). Przesunięcie na później nie wymaga.');
+  return updateItem(db, owner, publication.id, item.id, { expectedRevision: item.revision, plannedAt, ...(ownerApproval ? { ownerApproval } : {}) }, actor);
 }
 
-/** Archives a publication whose channels are all still drafts (or skipped). The owner can restore it in Studio. */
+/** Archives a publication whose channels are all still drafts (or skipped); the check is part of the update. The owner can restore it in Studio. */
 export async function archiveDraftPublication(db, owner, publicationId) {
   const p = await publicationView(db, owner, publicationId);
   if (p.status === 'archived') return p;
   const busy = p.items.filter((i) => !['draft', 'skipped'].includes(i.status));
   if (busy.length) fail(409, `Nie archiwizuję: kanały ${busy.map((i) => `${i.channel} (${i.status})`).join(', ')} są już zatwierdzone albo opublikowane. Zapytaj właściciela.`);
-  await archivePublication(db, owner, publicationId, true);
+  await archivePublication(db, owner, publicationId, true, { onlyDraftItems: true });
   return publicationView(db, owner, publicationId);
 }
