@@ -19,6 +19,7 @@ import { fail } from '../config.js';
 import { logGeneration } from '../../ai-engine/log.js';
 import { approveChannelGraphics, renderChannelPreviews, resolveSignedLink } from './graphics.js';
 import { acceptPublication, listPhotos, updateChannelGraphic } from './accept.js';
+import { archiveDraftPublication, rescheduleChannel } from './changes.js';
 
 const json = (data) => ({ content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] });
 const uuid = z.string().uuid();
@@ -209,7 +210,7 @@ export const tools = [
   {
     name: 'schedule_publication',
     description:
-      'Ustawia termin publikacji (ISO 8601 z przesunięciem strefy, np. 2026-10-15T18:00:00+02:00). Bez channel ustawia termin całej publikacji i wszystkich nieopublikowanych kanałów; z channel zmienia termin jednego roboczego kanału. Opcjonalnie zmienia nazwę.',
+      'Ustawia termin publikacji (ISO 8601 z przesunięciem strefy, np. 2026-10-15T18:00:00+02:00). Bez channel ustawia termin całej publikacji i wszystkich nieopublikowanych kanałów; z channel zmienia termin jednego kanału roboczego albo już zatwierdzonego (zatwierdzenie zostaje, zmiana trafia do historii). Termin w przeszłości albo „teraz” wypuszcza zatwierdzony artykuł na stronie w ciągu minuty. Opublikowanego i pominiętego kanału nie przestawia. Opcjonalnie zmienia nazwę.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -226,15 +227,24 @@ export const tools = [
       const plannedAt = args.plannedAt === undefined ? undefined : new Date(z.string().datetime({ offset: true }).parse(args.plannedAt)).toISOString();
       let p = await publicationView(db, owner, id);
       if (args.channel) {
-        const item = p.items.find((i) => i.channel === args.channel);
-        if (!item) return { isError: true, ...json({ error: 'Ta publikacja nie ma takiego kanału' }) };
-        if (item.status !== 'draft') return { isError: true, ...json({ error: `Kanał ma status „${item.status}” — agent może przestawiać tylko robocze kanały` }) };
-        if (plannedAt) p = await updateItem(db, owner, id, item.id, { expectedRevision: item.revision, plannedAt }, 'agent');
+        if (plannedAt) p = await rescheduleChannel(db, owner, p, args.channel, plannedAt);
+        else if (!p.items.some((i) => i.channel === args.channel)) fail(404, 'Ta publikacja nie ma takiego kanału');
       } else if (plannedAt) {
         p = await updatePublication(db, owner, id, { expectedRevision: p.revision, plannedAt });
       }
       if (args.title) p = await updatePublication(db, owner, id, { expectedRevision: p.revision, title: String(args.title) });
       return json({ id: p.id, title: p.title, plannedAt: p.plannedAt, channels: p.items.map((i) => ({ channel: i.channel, status: i.status, plannedAt: i.plannedAt })) });
+    },
+  },
+  {
+    name: 'archive_publication',
+    description:
+      'Archiwizuje roboczą publikację (np. nieaktualny szkic lub duplikat). Tylko gdy wszystkie jej kanały są jeszcze robocze albo pominięte; zatwierdzonej i opublikowanej nie ruszaj, zapytaj właściciela. Niczego nie usuwa: właściciel przywróci ją w Studio (archiwum w list_publications ze status: archived).',
+    inputSchema: { type: 'object', properties: { publicationId: { type: 'string' } }, required: ['publicationId'] },
+    scope: 'draft',
+    run: async (db, owner, args) => {
+      const p = await archiveDraftPublication(db, owner, uuid.parse(args.publicationId));
+      return json({ id: p.id, title: p.title, status: p.status, channels: p.items.map((i) => ({ channel: i.channel, status: i.status })) });
     },
   },
   {
@@ -285,7 +295,7 @@ export const tools = [
   {
     name: 'update_graphic',
     description:
-      'Uzupełnia grafikę kanału publikacji: nagłówek (title), opis (body, krótki: render_graphics zgłosi, ile wierszy mieści układ), podtytuł (subtitle), zdjęcie (photoAssetId z list_photos, null usuwa), kompozycję (visualStyle), układ (designVariant: numer z pola layouts, ustawia też kompozycję) albo skrót rywala na tarczy (opponentShort, do 8 znaków, tylko zapowiedź i wynik meczu; Studio zgaduje go z nazwy rywala, gdy w bibliotece nie ma jego herbu — popraw, gdy właściciel poda właściwy). index = numer grafiki w zestawie (1 = okładka). Zwraca, co jeszcze trzeba poprawić. Zatwierdzenia robi accept_publication po akceptacji właściciela.',
+      'Uzupełnia grafikę kanału publikacji: nagłówek (title), opis (body, krótki: render_graphics zgłosi, ile wierszy mieści układ), podtytuł (subtitle), zdjęcie (photoAssetId z list_photos, null usuwa), kompozycję (visualStyle), układ (designVariant: numer z pola layouts, ustawia też kompozycję) skrót rywala na tarczy (opponentShort, do 8 znaków, tylko zapowiedź i wynik meczu; Studio zgaduje go z nazwy rywala, gdy w bibliotece nie ma jego herbu — popraw, gdy właściciel poda właściwy), numer zawodnika (number, 1–3 cyfry, pusty ciąg czyści; tylko grafika zawodnika albo kompozycja Koszulka) albo daty terminarza (schedule: lista {date ISO z przesunięciem strefy, opponent, round?}, zastępuje całą listę i układa ją wg daty; date: główny termin grafiki, domyślnie najwcześniejsza data z listy; tylko grafika Terminarz). index = numer grafiki w zestawie (1 = okładka). Zwraca, co jeszcze trzeba poprawić. Zatwierdzenia robi accept_publication po akceptacji właściciela.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -299,6 +309,17 @@ export const tools = [
         visualStyle: { type: 'string' },
         designVariant: { type: 'number', description: 'Numer układu rodziny (1–10) z pola layouts' },
         opponentShort: { type: 'string', description: 'Skrót rywala na tarczy, np. „PSP”' },
+        number: { type: 'string', description: 'Numer zawodnika (1–3 cyfry), np. „69”; pusty ciąg czyści' },
+        date: { type: 'string', description: 'Główny termin grafiki Terminarz, ISO 8601 z przesunięciem strefy' },
+        schedule: {
+          type: 'array',
+          description: 'Pozycje terminarza (zastępują całą listę)',
+          items: {
+            type: 'object',
+            properties: { date: { type: 'string', description: 'ISO 8601 z przesunięciem strefy, np. 2026-12-06T18:00:00+01:00' }, opponent: { type: 'string' }, round: { type: 'string' } },
+            required: ['date', 'opponent'],
+          },
+        },
       },
       required: ['publicationId', 'channel'],
     },
