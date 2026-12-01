@@ -15,6 +15,13 @@ const nextConfig = {
     root: repoRoot
   },
   outputFileTracingRoot: repoRoot,
+  /* Wersje Markdown dla agentów AI: adres + .md trafia do app/md (patrz lib/llms). */
+  async rewrites() {
+    return [
+      { source: "/index.md", destination: "/md" },
+      { source: "/:path+.md", destination: "/md/:path+" }
+    ]
+  },
   transpilePackages: [
     'react-markdown',
     'micromark',

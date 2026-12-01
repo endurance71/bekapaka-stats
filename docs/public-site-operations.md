@@ -133,3 +133,9 @@ Uwaga: po zmianie `CMS_API_TOKEN_SALT` wszystkie stare tokeny API przestają dzi
 ### Sponsorzy w CMS
 
 Kolekcja **Sponsor**: `name`, `slug`, `logo`, `websiteUrl`, `order` (kolejność na stronie). Brak podziału na rangi — wszyscy sponsorzy wyświetlani jednakowo.
+
+## llms.txt i wersje Markdown (standard stron WWW)
+
+- `/llms.txt` (llmstxt.org: nagłówek, opis, sekcje z linkami `- [Tytuł](url.md): zdanie`), `/llms-full.txt` (cała publiczna treść w jednym pliku) i `adres.md` każdej strony, artykułu, meczu i zawodnika (`text/markdown`; strona główna: `/index.md`).
+- Generuje je kod z tych samych danych co strona (CMS i backend): `site/lib/llms/` (render, loader), trasy `site/app/llms.txt`, `site/app/llms-full.txt`, `site/app/md/[[...path]]`, rewrite `/:path+.md` w `site/next.config.mjs`. Odświeżanie co 60 s.
+- Tylko dane publiczne. Nie trafiają tu: szkice, dane próbne (fallback), daty urodzenia, wzrost, notatki trenera, opisy AI, panel i Studio. Nowe pole publiczne dodaj w `render.ts`, a test `site/tests/llms.test.ts` pilnuje, że pola niepubliczne nie wyciekają.
