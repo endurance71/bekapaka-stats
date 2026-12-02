@@ -583,7 +583,7 @@ export function ArticleMarkdown({ content, contextTitle = 'Aktualność', mediaR
                       className='article-markdown__img'
                       fallbackSrc={typeof src === 'string' ? src : undefined}
                     />
-                    <figcaption className='article-markdown__figcaption'>{review ? <>{review.caption}{review.author && ` · Fot. ${review.author}`}</> : 'Podgląd lokalny: opis i autor wymagają uzupełnienia.'}</figcaption>
+                    {review && !review.caption && !review.author ? null : <figcaption className='article-markdown__figcaption'>{review ? <>{review.caption}{review.author && `${review.caption ? ' · ' : ''}Fot. ${review.author}`}</> : 'Podgląd lokalny: opis i autor wymagają uzupełnienia.'}</figcaption>}
                   </figure>
                 )
               }

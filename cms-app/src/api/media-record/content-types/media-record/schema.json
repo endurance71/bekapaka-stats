@@ -30,8 +30,7 @@
       "type": "text"
     },
     "author": {
-      "type": "string",
-      "required": true
+      "type": "string"
     },
     "consentStatus": {
       "type": "enumeration",
