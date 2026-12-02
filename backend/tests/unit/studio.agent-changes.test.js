@@ -11,9 +11,21 @@ vi.mock('../../studio/publications/service.js', () => ({
   archivePublication: vi.fn(async () => {
     state.publication = { ...state.publication, status: 'archived' };
   }),
+  updatePublication: vi.fn(async (_db, _owner, _id, input) => {
+    state.publicationUpdate = input;
+    state.publication = { ...state.publication, facts: { ...state.publication.facts, ...input.facts }, revision: state.publication.revision + 1 };
+    return state.publication;
+  }),
+}));
+vi.mock('../../studio/service.js', () => ({
+  projectView: vi.fn(async (_db, _owner, id) => state.projects[id]),
+  updateProject: vi.fn(async (_db, _owner, id, revision, payload) => {
+    state.projectUpdates.push({ id, revision, content: payload.content });
+    return { id };
+  }),
 }));
 
-const { rescheduleChannel, archiveDraftPublication, reopenChannel } = await import('../../studio/agent/changes.js');
+const { rescheduleChannel, archiveDraftPublication, reopenChannel, updatePublicationFacts } = await import('../../studio/agent/changes.js');
 const { updateItem, archivePublication } = await import('../../studio/publications/service.js');
 
 const item = (channel, status, extra = {}) => ({ id: `i-${channel}`, channel, status, revision: 4, plannedAt: '2026-12-05T10:00:00.000Z', ...extra });
@@ -117,5 +129,53 @@ describe('reopenChannel', () => {
 
   it('refuses a channel the publication does not have', async () => {
     await expect(reopenChannel({}, 'owner', p('approved'), 'instagram_feed', { ownerApproval: 'OK' })).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe('updatePublicationFacts', () => {
+  const OLD = '2026-12-06T12:20:00.000Z';
+  const facts = { kind: 'match', date: OLD, notes: 'Niedziela 13:20', venue: 'KOSiR Koszalin', opponent: 'Młode Wilki' };
+  const graphic = (projectId) => ({ projectId });
+  beforeEach(() => {
+    state.publicationUpdate = undefined;
+    state.projectUpdates = [];
+    state.projects = {
+      g1: { id: 'g1', name: 'Zapowiedź', status: 'draft', currentRevision: 2, payload: { content: { date: OLD, venue: 'KOSiR Koszalin', opponent: 'Młode Wilki' } } },
+      // A date typed by hand on this graphic is not overwritten.
+      g2: { id: 'g2', name: 'Terminarz', status: 'draft', currentRevision: 5, payload: { content: { date: '2026-12-13T12:20:00.000Z' } } },
+    };
+    state.publication = {
+      id: 'p1',
+      status: 'draft',
+      revision: 3,
+      facts,
+      items: [item('facebook', 'draft', { graphic: graphic('g1'), extraGraphics: [] }), item('instagram_story', 'draft', { graphic: graphic('g1'), extraGraphics: [graphic('g2')] })],
+    };
+  });
+
+  it('changes the kick-off and notes, carries the date into graphics that still hold the old fact (each project once)', async () => {
+    const out = await updatePublicationFacts({}, 'owner', 'p1', { date: '2026-12-06T14:40:00+01:00', notes: 'Niedziela 14:40' });
+    expect(state.publicationUpdate).toEqual({ expectedRevision: 3, facts: { date: '2026-12-06T13:40:00.000Z', notes: 'Niedziela 14:40' } });
+    expect(out.changed).toEqual(['date', 'notes']);
+    expect(state.projectUpdates).toEqual([{ id: 'g1', revision: 2, content: { date: '2026-12-06T13:40:00.000Z', venue: 'KOSiR Koszalin', opponent: 'Młode Wilki' } }]);
+    expect(out.graphics).toEqual([{ name: 'Zapowiedź', fields: ['date'] }]);
+  });
+
+  it('refuses while a channel is approved, before changing anything', async () => {
+    state.publication.items[0].status = 'approved';
+    await expect(updatePublicationFacts({}, 'owner', 'p1', { date: '2026-12-06T14:40:00+01:00' })).rejects.toMatchObject({ status: 409, message: expect.stringContaining('reopen_channel') });
+    expect(state.publicationUpdate).toBeUndefined();
+  });
+
+  it('accepts only public fact fields and a date with a zone', async () => {
+    await expect(updatePublicationFacts({}, 'owner', 'p1', { scoreUs: 80 })).rejects.toThrow();
+    await expect(updatePublicationFacts({}, 'owner', 'p1', { date: '2026-12-06 14:40' })).rejects.toThrow();
+    await expect(updatePublicationFacts({}, 'owner', 'p1', {})).rejects.toThrow();
+  });
+
+  it('does nothing when the facts are the same', async () => {
+    const out = await updatePublicationFacts({}, 'owner', 'p1', { date: '2026-12-06T13:20:00+01:00' });
+    expect(out.changed).toEqual([]);
+    expect(state.publicationUpdate).toBeUndefined();
   });
 });

@@ -1,7 +1,9 @@
 // Agent-side changes to a publication that are not about content: moving the date of a channel (also one the owner
 // already approved) and archiving a draft. Neither publishes anything; both are reversible by the owner in Studio.
+import { z } from 'zod';
 import { fail } from '../config.js';
-import { archivePublication, publicationView, updateItem } from '../publications/service.js';
+import { projectView, updateProject } from '../service.js';
+import { archivePublication, publicationView, updateItem, updatePublication } from '../publications/service.js';
 import { exclusive } from '../publications/item-lock.js';
 
 /**
@@ -40,4 +42,68 @@ export async function archiveDraftPublication(db, owner, publicationId) {
   if (busy.length) fail(409, `Nie archiwizuję: kanały ${busy.map((i) => `${i.channel} (${i.status})`).join(', ')} są już zatwierdzone albo opublikowane. Zapytaj właściciela.`);
   await archivePublication(db, owner, publicationId, true, { onlyDraftItems: true });
   return publicationView(db, owner, publicationId);
+}
+
+// Public facts an agent may correct after the publication exists (a moved kick-off, a new venue, notes). The match
+// report, leaders, scores and kind stay with the stats source and the owner.
+const text = (max) => z.string().trim().max(max);
+export const factsPatchSchema = z
+  .object({
+    title: text(180),
+    competition: text(80),
+    round: text(30),
+    opponent: text(100),
+    date: z.string().datetime({ offset: true }).or(z.literal('')),
+    originalDate: z.string().datetime({ offset: true }).or(z.literal('')),
+    venue: text(100),
+    entryInfo: text(80),
+    person: text(120),
+    partner: text(180),
+    edition: text(10),
+    notes: text(1500),
+    link: z.string().trim().max(500).url().or(z.literal('')),
+  })
+  .partial()
+  .strict()
+  .refine((v) => Object.keys(v).length > 0, 'Podaj co najmniej jedno pole faktów do zmiany');
+
+// Graphic fields prefilled from the facts when the publication was created (projectFromFacts).
+const GRAPHIC_KEYS = ['date', 'originalDate', 'venue', 'entryInfo', 'opponent'];
+const iso = (v) => (v && Number.isFinite(Date.parse(v)) ? new Date(v).toISOString() : v);
+const same = (a, b) => (a ?? '') === (b ?? '') || (Number.isFinite(Date.parse(a)) && Date.parse(a) === Date.parse(b));
+
+/**
+ * Corrects the facts of a draft publication and carries the change into its draft graphics, where a graphic field
+ * still holds the old fact (a value edited by hand on the graphic stays). The facts then need the owner's confirmation
+ * again (accept_publication does it after the owner's OK). Approved channels are refused: reopen them first (reopen_channel).
+ */
+export async function updatePublicationFacts(db, owner, publicationId, patchInput, { title } = {}) {
+  const patch = factsPatchSchema.parse(patchInput);
+  for (const k of ['date', 'originalDate']) if (patch[k]) patch[k] = iso(patch[k]);
+  const p = await publicationView(db, owner, publicationId);
+  if (p.status === 'archived') fail(409, 'Publikacja jest zarchiwizowana');
+  const busy = p.items.filter((i) => !['draft', 'skipped', 'published'].includes(i.status));
+  if (busy.length)
+    fail(409, `Kanały ${busy.map((i) => `${i.channel} (${i.status})`).join(', ')} są zatwierdzone. Najpierw cofnij je do roboczych (reopen_channel z dosłowną zgodą właściciela).`);
+  const before = p.facts;
+  const changed = Object.keys(patch).filter((k) => !same(before[k], patch[k]));
+  if (!changed.length && !title) return { view: p, changed, graphics: [] };
+  let view = await updatePublication(db, owner, p.id, { expectedRevision: p.revision, facts: patch, ...(title ? { title: String(title).slice(0, 180) } : {}) });
+  const graphics = [];
+  const keys = changed.filter((k) => GRAPHIC_KEYS.includes(k));
+  if (keys.length) {
+    const projectIds = new Set(view.items.filter((i) => i.status === 'draft').flatMap((i) => [i.graphic, ...(i.extraGraphics || [])].filter(Boolean).map((g) => g.projectId)));
+    for (const projectId of projectIds) {
+      const project = await projectView(db, owner, projectId);
+      if (project.status !== 'draft') continue;
+      const payload = structuredClone(project.payload);
+      const fields = keys.filter((k) => k in payload.content && same(payload.content[k], before[k]));
+      if (!fields.length) continue;
+      for (const k of fields) payload.content[k] = view.facts[k];
+      await updateProject(db, owner, project.id, project.currentRevision, payload);
+      graphics.push({ name: project.name, fields });
+    }
+    if (graphics.length) view = await publicationView(db, owner, p.id);
+  }
+  return { view, changed, graphics };
 }
