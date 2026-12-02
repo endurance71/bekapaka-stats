@@ -2,6 +2,7 @@
 // already approved) and archiving a draft. Neither publishes anything; both are reversible by the owner in Studio.
 import { fail } from '../config.js';
 import { archivePublication, publicationView, updateItem } from '../publications/service.js';
+import { exclusive } from '../publications/item-lock.js';
 
 /**
  * Moves one channel to `plannedAt` (ISO string). Drafts and approved channels may move; published and skipped ones may not.
@@ -27,7 +28,8 @@ export async function reopenChannel(db, owner, publication, channel, { ownerAppr
   const item = publication.items.find((i) => i.channel === channel);
   if (!item) fail(404, 'Ta publikacja nie ma takiego kanału');
   if (item.status !== 'approved') fail(409, `Kanał ma status „${item.status}” — cofnąć do roboczego można tylko kanał zatwierdzony`);
-  return updateItem(db, owner, publication.id, item.id, { expectedRevision: item.revision, status: 'draft', ownerApproval: ownerApproval.trim() }, actor);
+  // Not while the same variant is being published (see item-lock.js); updateItem still checks status and revision.
+  return exclusive(item.id, () => updateItem(db, owner, publication.id, item.id, { expectedRevision: item.revision, status: 'draft', ownerApproval: ownerApproval.trim() }, actor));
 }
 
 /** Archives a publication whose channels are all still drafts (or skipped); the check is part of the update. The owner can restore it in Studio. */

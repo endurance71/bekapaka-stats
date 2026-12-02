@@ -8,6 +8,7 @@ import { filePath, hash } from '../storage.js';
 import { hasErrors, lintCopy } from './brand-lint.js';
 import { publicationView } from './service.js';
 import { customImageFile } from './custom-images.js';
+import { exclusive } from './item-lock.js';
 
 export const websiteConfig = () => ({
   cmsUrl: process.env.STUDIO_CMS_URL || '',
@@ -126,19 +127,6 @@ function newsData(view, item, slug, coverId) {
     imageFit: 'contain',
     ...(date ? { eventDate: date } : {}),
   };
-}
-
-// One CMS operation per variant at a time: a double click must not create two articles.
-const locks = new Map();
-async function exclusive(key, fn) {
-  const previous = locks.get(key) || Promise.resolve();
-  const current = previous.catch(() => undefined).then(fn);
-  locks.set(key, current);
-  try {
-    return await current;
-  } finally {
-    if (locks.get(key) === current) locks.delete(key);
-  }
 }
 
 /** Creates or refreshes the CMS draft of the website variant. Never publishes. */
@@ -277,14 +265,30 @@ async function publish(db, owner, pubId, itemId, expectedRevision, actor) {
     item = view.items.find((i) => i.id === itemId);
   }
   const { slug } = await lastSync(db, item.id);
+  // The variant may have been taken back to a draft (or changed) while the draft was syncing: look once more right before going live.
+  const current = await db.studioPublicationItem.findUnique({ where: { id: item.id }, select: { status: true, revision: true } });
+  if (!current || current.status !== 'approved') fail(409, 'Wariant przestał być zatwierdzony, więc nie został opublikowany.');
   await cms(`/api/news-posts/${item.externalId}`, { method: 'PUT', query: { status: 'published' }, body: { data: { publishedAtCustom: new Date().toISOString() } } });
   const revalidated = await revalidateSite();
   const url = `${websiteConfig().siteUrl}/aktualnosci/${slug}`;
-  await db.$transaction(async (tx) => {
+  const recorded = await db.$transaction(async (tx) => {
     // Approval stays valid: syncing the draft only stored the CMS ids, not a copy change.
-    await tx.studioPublicationItem.update({ where: { id: item.id }, data: { status: 'published', publishedAt: new Date(), externalUrl: url, error: null, revision: { increment: 1 } } });
+    // Only the variant as it was approved becomes published; a change made meanwhile is never overwritten.
+    const marked = await tx.studioPublicationItem.updateMany({
+      where: { id: item.id, status: 'approved', revision: current.revision },
+      data: { status: 'published', publishedAt: new Date(), externalUrl: url, error: null, revision: { increment: 1 } },
+    });
+    if (!marked.count) return false;
     await tx.studioPublishEvent.create({ data: { itemId: item.id, action: 'published', actor, payload: { url, cms: true, documentId: item.externalId, revalidated } } });
+    return true;
   });
+  if (!recorded) {
+    // The Strapi REST API has no "unpublish", so the article cannot be withdrawn from here: say so, loudly, in the history and on the variant.
+    const message = `Wariant zmienił się w trakcie publikacji, a artykuł jest już opublikowany w CMS (${url}). Wycofaj go w panelu Strapi.`;
+    await db.studioPublishEvent.create({ data: { itemId: item.id, action: 'publish-conflict', actor, payload: { url, documentId: item.externalId, message } } });
+    await db.studioPublicationItem.update({ where: { id: item.id }, data: { error: message } });
+    fail(409, message);
+  }
   return publicationView(db, owner, pubId);
 }
 
