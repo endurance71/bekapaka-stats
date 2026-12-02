@@ -13,7 +13,7 @@ vi.mock('../../studio/publications/service.js', () => ({
   }),
 }));
 
-const { rescheduleChannel, archiveDraftPublication } = await import('../../studio/agent/changes.js');
+const { rescheduleChannel, archiveDraftPublication, reopenChannel } = await import('../../studio/agent/changes.js');
 const { updateItem, archivePublication } = await import('../../studio/publications/service.js');
 
 const item = (channel, status, extra = {}) => ({ id: `i-${channel}`, channel, status, revision: 4, plannedAt: '2026-12-05T10:00:00.000Z', ...extra });
@@ -89,5 +89,33 @@ describe('archiveDraftPublication', () => {
     state.publication = publication('archived', [item('facebook', 'draft')]);
     await archiveDraftPublication({}, 'owner', 'p1');
     expect(archivePublication).not.toHaveBeenCalled();
+  });
+});
+
+describe('reopenChannel', () => {
+  beforeEach(() => {
+    vi.mocked(updateItem).mockClear();
+    state.updated = undefined;
+  });
+  const p = (status, channel = 'website') => publication('draft', [item('facebook', 'approved'), item(channel, status)]);
+
+  it('takes an approved channel back to a draft with the owner\'s verbatim OK, in his words, and only that channel', async () => {
+    await reopenChannel({}, 'owner', p('approved'), 'website', { ownerApproval: '  Usuń akapit, cofnij do poprawki ', actor: 'agent:Social' });
+    expect(state.updated).toEqual({ itemId: 'i-website', input: { expectedRevision: 4, status: 'draft', ownerApproval: 'Usuń akapit, cofnij do poprawki' }, actor: 'agent:Social' });
+    expect(updateItem).toHaveBeenCalledOnce();
+  });
+
+  it.each([undefined, '', ' ', 'x'])('refuses without a real ownerApproval (%j) and changes nothing', async (ownerApproval) => {
+    await expect(reopenChannel({}, 'owner', p('approved'), 'website', { ownerApproval })).rejects.toMatchObject({ status: 422 });
+    expect(updateItem).not.toHaveBeenCalled();
+  });
+
+  it.each(['draft', 'published', 'skipped'])('refuses a %s channel', async (status) => {
+    await expect(reopenChannel({}, 'owner', p(status), 'website', { ownerApproval: 'OK' })).rejects.toMatchObject({ status: 409 });
+    expect(updateItem).not.toHaveBeenCalled();
+  });
+
+  it('refuses a channel the publication does not have', async () => {
+    await expect(reopenChannel({}, 'owner', p('approved'), 'instagram_feed', { ownerApproval: 'OK' })).rejects.toMatchObject({ status: 404 });
   });
 });

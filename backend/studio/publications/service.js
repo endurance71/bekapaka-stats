@@ -555,7 +555,7 @@ export async function updateItem(db, owner, pubId, itemId, input, actor = 'owner
       ...((changed || data.format || data.status === 'draft') && item.status === 'approved' ? { status: 'draft', approvedHash: null } : {}),
     });
     if (changed) await event(tx, item.id, 'copy', actor, { origin: data.copyOrigin || 'manual' });
-    if (data.status) await event(tx, item.id, data.status === 'skipped' ? 'skipped' : 'reopened', actor);
+    if (data.status) await event(tx, item.id, data.status === 'skipped' ? 'skipped' : 'reopened', actor, data.ownerApproval ? { ownerApproval: data.ownerApproval } : undefined);
     // An approval stays when only the date moves; the history shows who moved it, from when to when.
     if (data.plannedAt !== undefined && item.status === 'approved' && actor !== 'owner')
       await event(tx, item.id, 'rescheduled', actor, { from: item.plannedAt?.toISOString() ?? null, to: data.plannedAt, ...(data.ownerApproval ? { ownerApproval: data.ownerApproval } : {}) });

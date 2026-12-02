@@ -17,6 +17,19 @@ export async function rescheduleChannel(db, owner, publication, channel, planned
   return updateItem(db, owner, publication.id, item.id, { expectedRevision: item.revision, plannedAt, ...(ownerApproval ? { ownerApproval } : {}) }, actor);
 }
 
+/**
+ * Takes one approved channel back to a draft (its text can be edited again, it needs a new approval and no longer goes
+ * out by itself). Only on the owner's verbatim `ownerApproval`, which goes to the channel's history with the actor.
+ * Other channels of the publication keep their approvals; a published channel cannot be reopened.
+ */
+export async function reopenChannel(db, owner, publication, channel, { ownerApproval, actor = 'agent' } = {}) {
+  if (!ownerApproval || ownerApproval.trim().length < 2) fail(422, 'Cofnięcie zatwierdzonego kanału wymaga ownerApproval (dosłowna odpowiedź właściciela).');
+  const item = publication.items.find((i) => i.channel === channel);
+  if (!item) fail(404, 'Ta publikacja nie ma takiego kanału');
+  if (item.status !== 'approved') fail(409, `Kanał ma status „${item.status}” — cofnąć do roboczego można tylko kanał zatwierdzony`);
+  return updateItem(db, owner, publication.id, item.id, { expectedRevision: item.revision, status: 'draft', ownerApproval: ownerApproval.trim() }, actor);
+}
+
 /** Archives a publication whose channels are all still drafts (or skipped); the check is part of the update. The owner can restore it in Studio. */
 export async function archiveDraftPublication(db, owner, publicationId) {
   const p = await publicationView(db, owner, publicationId);

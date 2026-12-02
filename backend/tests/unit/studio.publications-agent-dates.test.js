@@ -52,6 +52,21 @@ describe('updateItem: rescheduled event', () => {
   });
 });
 
+describe('updateItem: reopening an approved channel', () => {
+  it('returns it to a draft, drops the approval and records who reopened it with the owner OK', async () => {
+    const db = fakeDb({ items: [item('approved')] });
+    await updateItem(db, OWNER, PUB, 'i1', { expectedRevision: 2, status: 'draft', ownerApproval: 'cofnij do poprawki' }, 'agent:Social');
+    expect(db.studioPublicationItem.updateMany.mock.calls[0][0].data).toMatchObject({ status: 'draft', approvedHash: null });
+    expect(db.events).toEqual([{ itemId: 'i1', action: 'reopened', actor: 'agent:Social', payload: { ownerApproval: 'cofnij do poprawki' } }]);
+  });
+
+  it('refuses a published channel and writes nothing', async () => {
+    const db = fakeDb({ items: [item('published')] });
+    await expect(updateItem(db, OWNER, PUB, 'i1', { expectedRevision: 2, status: 'draft', ownerApproval: 'OK' }, 'agent:Social')).rejects.toMatchObject({ status: 409 });
+    expect(db.events).toEqual([]);
+  });
+});
+
 describe('updatePublication: agent guard for approved channels', () => {
   const meta = { actor: 'agent', guardApproved: true };
   const move = (db, plannedAt, extra = {}) => updatePublication(db, OWNER, PUB, { expectedRevision: 3, plannedAt }, { ...meta, ...extra });

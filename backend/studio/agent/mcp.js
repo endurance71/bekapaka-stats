@@ -19,7 +19,7 @@ import { fail } from '../config.js';
 import { logGeneration } from '../../ai-engine/log.js';
 import { approveChannelGraphics, renderChannelPreviews, resolveSignedLink } from './graphics.js';
 import { acceptPublication, listPhotos, updateChannelGraphic } from './accept.js';
-import { archiveDraftPublication, rescheduleChannel } from './changes.js';
+import { archiveDraftPublication, reopenChannel, rescheduleChannel } from './changes.js';
 import { customImageInput, decodeBase64Image, fetchImage, setCustomImage } from '../publications/custom-images.js';
 
 const json = (data) => ({ content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] });
@@ -237,6 +237,26 @@ export const tools = [
       }
       if (args.title) p = await updatePublication(db, owner, id, { expectedRevision: p.revision, title: String(args.title) });
       return json({ id: p.id, title: p.title, plannedAt: p.plannedAt, channels: p.items.map((i) => ({ channel: i.channel, status: i.status, plannedAt: i.plannedAt })) });
+    },
+  },
+  {
+    name: 'reopen_channel',
+    description:
+      'Cofa jeden zatwierdzony kanał publikacji do roboczego, np. gdy właściciel zmienił decyzję o tekście przed wyjściem artykułu. Tylko z ownerApproval, czyli dosłowną odpowiedzią właściciela (zapisuje się w historii kanału). Po cofnięciu kanał nie wychodzi sam, tekst znów można zmienić przez propose_copy, a przed publikacją potrzebna jest nowa akceptacja właściciela (accept_publication). Inne kanały publikacji zostają zatwierdzone. Kanału opublikowanego nie cofnie.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        publicationId: { type: 'string' },
+        channel: channelEnum,
+        ownerApproval: { type: 'string', description: 'Dosłowna odpowiedź właściciela, np. „usuń akapit, cofnij do poprawki”' },
+      },
+      required: ['publicationId', 'channel', 'ownerApproval'],
+    },
+    scope: 'draft',
+    run: async (db, owner, args, agent) => {
+      const input = z.object({ publicationId: uuid, channel: z.enum(channelIds), ownerApproval: z.string().trim().min(2).max(500) }).parse(args);
+      const p = await reopenChannel(db, owner, await publicationView(db, owner, input.publicationId), input.channel, { ownerApproval: input.ownerApproval, actor: `agent:${agent.name}`.slice(0, 120) });
+      return json({ id: p.id, title: p.title, channels: p.items.map((i) => ({ channel: i.channel, status: i.status })), note: 'Kanał jest roboczy. Zapisz poprawiony tekst (propose_copy), pokaż go właścicielowi i po jego akceptacji wywołaj accept_publication.' });
     },
   },
   {
