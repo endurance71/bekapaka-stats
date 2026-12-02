@@ -7,6 +7,7 @@ import { fail } from '../config.js';
 import { filePath, hash } from '../storage.js';
 import { hasErrors, lintCopy } from './brand-lint.js';
 import { publicationView } from './service.js';
+import { customImageFile } from './custom-images.js';
 
 export const websiteConfig = () => ({
   cmsUrl: process.env.STUDIO_CMS_URL || '',
@@ -96,6 +97,12 @@ async function lastSync(db, itemId) {
 }
 
 async function coverFile(db, owner, item) {
+  // The article's own cover image (uploaded instead of the Studio graphic) is used as is.
+  if (item.graphic?.custom) {
+    const image = await customImageFile(db, owner, item.graphic.exportJobId);
+    if (!image) fail(409, 'Własna okładka nie jest już dostępna. Wgraj ją ponownie.');
+    return { file: { storageKey: image.storageKey, sha256: image.sha256, mime: 'image/png' }, assets: [] };
+  }
   if (!item.graphic?.exportJobId) fail(422, 'Wygeneruj eksport grafiki — okładka artykułu pochodzi z eksportu.');
   const job = await db.studioJob.findFirst({ where: { id: item.graphic.exportJobId, ownerId: owner } });
   if (!job || new Date(job.result?.expiresAt || 0) <= new Date()) fail(409, 'Eksport grafiki wygasł. Wygeneruj go ponownie.');

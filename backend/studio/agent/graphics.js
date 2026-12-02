@@ -10,6 +10,7 @@ import { filePath } from '../storage.js';
 import { projectView, queueJob, validation } from '../service.js';
 import { publicationView } from '../publications/service.js';
 import { approveGraphics, dropUnusedFormats, waitForJobs } from '../publications/graphics-approval.js';
+import { customImageFile } from '../publications/custom-images.js';
 
 export { waitForJobs };
 
@@ -52,6 +53,11 @@ export async function resolveSignedLink(db, { jobId, key, t, exp, sig }, now = D
   const given = Buffer.from(q.sig);
   if (expected.length !== given.length || !crypto.timingSafeEqual(expected, given)) return null;
   const job = await db.studioJob.findFirst({ where: { id: q.jobId, ownerId: ownerId(), status: 'completed', kind: { in: ['preview', 'export'] } } });
+  if (!job) {
+    // An own image (custom-image event) is addressed by its event id and the channel format as key.
+    const image = await customImageFile(db, ownerId(), q.jobId);
+    return image && image.format === q.key ? { path: image.path, name: image.name, kind: 'export' } : null;
+  }
   const file = job?.result?.files?.find((f) => f.key === q.key && f.mime === 'image/png');
   if (!file || new Date(job.result.expiresAt || 0) <= new Date(now)) return null;
   return { path: filePath(file.storageKey), name: file.name, kind: job.kind };
@@ -79,16 +85,27 @@ export async function renderChannelPreviews(db, owner, agent, { publicationId, c
   const { publication, graphics } = await channelGraphics(db, owner, publicationId, channel);
   const queued = [];
   for (const g of graphics) {
+    // An own image is shown as it is; there is nothing to render.
+    if (g.custom) {
+      queued.push({ g, custom: await customImageFile(db, owner, g.exportJobId) });
+      continue;
+    }
     let view = await projectView(db, owner, g.projectId);
     if (view.status === 'archived') fail(409, `Grafika „${view.name}” jest zarchiwizowana`);
     // Before the owner sees it: formats no channel publishes would block the export after the OK.
     if (!(await validation(db, owner, view)).valid) view = await dropUnusedFormats(db, owner, view);
     queued.push({ g, view, job: await queueJob(db, owner, view, 'preview', { format: g.format }) });
   }
-  const done = await waitForJobs(db, queued.map((q) => q.job.id), wait);
+  const done = await waitForJobs(db, queued.filter((q) => q.job).map((q) => q.job.id), wait);
   const out = [];
   const images = [];
-  for (const [index, { g, view, job }] of queued.entries()) {
+  for (const [index, { g, view, job, custom }] of queued.entries()) {
+    if (g.custom) {
+      if (!custom) fail(409, `Własny obraz „${g.name}” nie jest już dostępny. Wgraj go ponownie.`);
+      out.push({ index: index + 1, name: g.name, projectId: g.projectId, format: g.format, status: 'completed', custom: true, previewLinks: [signedLink(agent, g.exportJobId, g.format)], blockersBeforeExport: [] });
+      images.push(await thumbnail({ storageKey: custom.storageKey }));
+      continue;
+    }
     const j = done.get(job.id) || job;
     const report = await validation(db, owner, view);
     // `approval` is what approve_graphics records after the owner's OK; everything else needs fixing in Studio first.
@@ -131,13 +148,19 @@ export async function renderChannelPreviews(db, owner, agent, { publicationId, c
  */
 export async function approveChannelGraphics(db, owner, agent, { publicationId, channel, ownerApproval }, wait = {}) {
   const { item, graphics } = await channelGraphics(db, owner, publicationId, channel);
-  const result = await approveGraphics(db, owner, graphics.map((g) => ({ projectId: g.projectId, formats: [g.format] })), { wait });
+  // Places with an own image have no Studio graphic to approve; the approval of the channel covers the image itself.
+  const real = graphics.filter((g) => !g.custom);
+  const result = real.length ? await approveGraphics(db, owner, real.map((g) => ({ projectId: g.projectId, formats: [g.format] })), { wait }) : { approved: [], graphics: [] };
   await db.studioPublishEvent.create({
     data: {
       itemId: item.id,
       action: 'graphics-approved',
       actor: `agent:${agent.name}`.slice(0, 120),
-      payload: { ownerApproval, graphics: result.approved.map(({ projectId, revision, previews }) => ({ projectId, revision, previewJobId: previews[0]?.previewJobId, formats: previews.map((p) => p.format) })) },
+      payload: {
+        ownerApproval,
+        graphics: result.approved.map(({ projectId, revision, previews }) => ({ projectId, revision, previewJobId: previews[0]?.previewJobId, formats: previews.map((p) => p.format) })),
+        ...(real.length < graphics.length ? { customImages: graphics.filter((g) => g.custom).map((g) => ({ index: graphics.indexOf(g) + 1, sha256: g.custom.sha256 })) } : {}),
+      },
     },
   });
   const blocked = result.graphics.filter((g) => g.status === 'blocked');
@@ -155,8 +178,16 @@ export async function approveChannelGraphics(db, owner, agent, { publicationId, 
     };
   const out = [];
   const images = [];
-  for (const [index, g] of result.graphics.entries()) {
-    const format = graphics[index].format;
+  let realIndex = 0;
+  for (const [index, source] of graphics.entries()) {
+    const format = source.format;
+    if (source.custom) {
+      out.push({ index: index + 1, name: source.name, format, custom: true, status: 'completed', files: [{ name: source.custom.name, width: source.custom.width, height: source.custom.height, sha256: source.custom.sha256, url: signedLink(agent, source.exportJobId, format) }] });
+      const image = await customImageFile(db, owner, source.exportJobId);
+      if (image) images.push(await thumbnail({ storageKey: image.storageKey }));
+      continue;
+    }
+    const g = result.graphics[realIndex++];
     const j = g.job;
     const files = j?.status === 'completed' ? filesFor(j, format) : [];
     out.push({

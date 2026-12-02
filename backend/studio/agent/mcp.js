@@ -20,6 +20,7 @@ import { logGeneration } from '../../ai-engine/log.js';
 import { approveChannelGraphics, renderChannelPreviews, resolveSignedLink } from './graphics.js';
 import { acceptPublication, listPhotos, updateChannelGraphic } from './accept.js';
 import { archiveDraftPublication, rescheduleChannel } from './changes.js';
+import { customImageInput, decodeBase64Image, fetchImage, setCustomImage } from '../publications/custom-images.js';
 
 const json = (data) => ({ content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] });
 const uuid = z.string().uuid();
@@ -85,7 +86,7 @@ function agentView(p) {
       lint: i.issues,
       blockers: i.ready,
       // Post-match set: the cover and further graphics in order (carousel on Instagram, album on Facebook).
-      graphics: [i.graphic, ...(i.extraGraphics || [])].filter(Boolean).map((g) => ({ name: g.name, postType: g.postType, valid: g.valid, exported: !!g.exportJobId, errors: (g.errors || []).map((e) => e.message) })),
+      graphics: [i.graphic, ...(i.extraGraphics || [])].filter(Boolean).map((g) => ({ name: g.name, postType: g.postType, valid: g.valid, exported: !!g.exportJobId, ...(g.custom ? { customImage: { width: g.custom.width, height: g.custom.height, name: g.custom.name } } : {}), errors: (g.errors || []).map((e) => e.message) })),
       // Feed repetition (same composition or background as recent posts) — the owner must accept it on approval.
       variety: i.variety ? { composition: i.variety.composition, warnings: i.variety.warnings.map((w) => w.message) } : undefined,
       plannedAt: i.plannedAt,
@@ -327,6 +328,40 @@ export const tools = [
     },
     scope: 'draft',
     run: async (db, owner, args) => json(await updateChannelGraphic(db, owner, { ...args, channel: z.enum(channelIds).parse(args?.channel) })),
+  },
+  {
+    name: 'upload_publication_image',
+    description:
+      'Wgrywa własny obraz (PNG, JPEG albo WebP, do 8 MB) w miejsce grafiki Studio w roboczym kanale publikacji: dla kanału website jest to okładka artykułu, dla FB i IG grafika posta. Podaj dokładnie jedno: url (publiczny https, bez adresów wewnętrznych) albo base64 (tylko małe pliki). Obraz musi mieć proporcje formatu kanału (post 4:5 = 1080×1350, relacja 9:16, poziomo 16:9, kwadrat) i co najmniej połowę jego szerokości. index = numer grafiki w zestawie (1 = okładka). Taki kanał nie wymaga renderu ani eksportu Studio: get_publication pokazuje customImage, a accept_publication zatwierdza go z obrazem. Obraz ma być taki, jaki właściciel zobaczy i zaakceptuje (zdjęcia osób tylko ze zgodą). clear: true przywraca grafikę Studio. Nowy obraz unieważnia wcześniejsze zatwierdzenie, więc działa tylko w kanale roboczym.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        publicationId: { type: 'string' },
+        channel: channelEnum,
+        index: { type: 'number', description: 'Numer grafiki w zestawie (1 = okładka)' },
+        url: { type: 'string', description: 'Publiczny adres https obrazu' },
+        base64: { type: 'string', description: 'Obraz zakodowany base64 (małe pliki)' },
+        name: { type: 'string', description: 'Nazwa pliku (opcjonalnie)' },
+        clear: { type: 'boolean', description: 'Usuń własny obraz i wróć do grafiki Studio' },
+      },
+      required: ['publicationId', 'channel'],
+    },
+    scope: 'draft',
+    run: async (db, owner, args, agent) => {
+      const input = customImageInput.parse({ ...args, channel: z.enum(channelIds).parse(args?.channel) });
+      const publication = await publicationView(db, owner, input.publicationId);
+      const item = publication.items.find((i) => i.channel === input.channel);
+      if (!item) fail(404, 'Publikacja nie ma tego kanału');
+      const buffer = input.clear ? null : input.url ? await fetchImage(input.url) : decodeBase64Image(input.base64);
+      const saved = await setCustomImage(db, owner, { publication, item, index: input.index, buffer, name: input.name, source: input.url ? 'url' : 'upload', actor: `agent:${agent.name}`.slice(0, 120) });
+      const after = agentView(await publicationView(db, owner, input.publicationId)).channels.find((c) => c.channel === input.channel);
+      return json({
+        saved,
+        channel: input.channel,
+        blockers: after.blockers,
+        note: input.clear ? 'Własny obraz usunięty; kanał wrócił do grafiki Studio.' : 'Własny obraz zapisany. Pokaż go właścicielowi (render_graphics) razem z tekstem; accept_publication zatwierdzi kanał bez renderu Studio.',
+      });
+    },
   },
   {
     name: 'accept_publication',

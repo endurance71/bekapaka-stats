@@ -9,6 +9,7 @@ import { z, ZodError } from 'zod';
 import { ownerId, origin, cookieName, cookieOptions, brandDir, fail } from './config.js';
 import { templates, formats, BRAND_VERSION, assetMetadataSchema, partnerSchema } from './contracts.js';
 import { hash, saveImage, filePath } from './storage.js';
+import { customImageFile } from './publications/custom-images.js';
 import { seedStudio } from './seed.js';
 import { projectView, createProject, updateProject, validation, queueJob, context } from './service.js';
 import { budget, queueAi } from './ai.js';
@@ -159,6 +160,11 @@ export function createStudioRouter({ db, loginUser }) {
   router.get('/jobs/:id', async (req, res) => { const job = await db.studioJob.findFirst({ where: { id: jid(req.params.id), ownerId: req.studioOwner } }); if (!job) fail(404, 'Zadanie nie istnieje'); res.json(safeJob(job)); });
   router.get('/jobs/:id/files/:key', async (req, res) => {
     const job = await db.studioJob.findFirst({ where: { id: jid(req.params.id), ownerId: req.studioOwner, status: 'completed' } });
+    if (!job) {
+      // An own image of a channel (custom-image event) is shown and downloaded like an export.
+      const image = await customImageFile(db, req.studioOwner, req.params.id);
+      if (image && image.format === req.params.key) { res.type('image/png'); if (req.query.download === '1') res.attachment(image.name); return res.sendFile(image.path); }
+    }
     const file = job?.result?.files?.find(f => f.key === req.params.key);
     if (!file || !job.result.expiresAt || new Date(job.result.expiresAt) <= new Date()) fail(404, 'Plik wygasł. Wygeneruj go ponownie.');
     res.type(file.mime); if (req.query.download === '1') res.attachment(file.name); res.sendFile(filePath(file.storageKey));

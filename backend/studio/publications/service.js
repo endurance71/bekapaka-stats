@@ -12,6 +12,7 @@ import { matchReport } from './match-report.js';
 import { currentSponsorFooter } from './sponsors.js';
 import { projectView, validation } from '../service.js';
 import { approveGraphics } from './graphics-approval.js';
+import { customImageFile, customImagesFor, withCustomImage } from './custom-images.js';
 import { channelIds, channels, copySchemas, factsSchema } from './channels.js';
 import { graphicFormats, itemGraphicKeys, playbook } from './playbooks.js';
 import { ownAcronym, setContent } from './match-graphics.js';
@@ -224,9 +225,12 @@ export async function publicationView(db, owner, id) {
   if (!p) fail(404, 'Publikacja nie istnieje');
   const cache = new Map();
   const items = [];
+  // Own images stand in for the exported graphic of their place in the set (see custom-images.js).
+  const customs = await customImagesFor(db, p.items.map((i) => i.id));
   for (const item of p.items.sort((a, b) => channelIds.indexOf(a.channel) - channelIds.indexOf(b.channel))) {
-    const graphic = await graphicState(db, owner, item, cache).catch(() => null);
-    const extras = await extraGraphics(db, owner, item, cache);
+    const custom = customs.get(item.id);
+    const graphic = withCustomImage(item, 1, await graphicState(db, owner, item, cache).catch(() => null), custom?.get(1));
+    const extras = (await extraGraphics(db, owner, item, cache)).map((g, i) => withCustomImage(item, i + 2, g, custom?.get(i + 2)));
     const issues = lintCopy(item.channel, item.copy, p.facts);
     const stale = item.status === 'approved' && item.approvedHash !== approvalHash(item, graphic, extras);
     // Website variant: state of the CMS draft (events are newest first).
@@ -616,8 +620,10 @@ export async function approveItemGraphics(db, owner, pubId, itemId, input, wait,
   if (item.revision !== data.expectedRevision) fail(409, 'Wariant zmienił się na innym urządzeniu. Odśwież widok; Twoje zmiany pozostają w formularzu.');
   if (!factsConfirmed(view)) fail(422, 'Najpierw potwierdź fakty publikacji — grafiki pokazują te dane');
   if (!item.graphic) fail(422, 'Ten kanał nie ma grafiki');
-  const set = [item.graphic, ...item.extraGraphics];
-  if (set.some((g) => !g)) fail(409, 'Grafika zestawu nie jest już dostępna. Uzupełnij zestaw w Studio.');
+  const fullSet = [item.graphic, ...item.extraGraphics];
+  if (fullSet.some((g) => !g)) fail(409, 'Grafika zestawu nie jest już dostępna. Uzupełnij zestaw w Studio.');
+  // A place with the owner's or agent's own image has nothing to render, approve or export in Studio.
+  const set = fullSet.filter((g) => !g.custom);
   const active = view.items.filter((i) => ['draft', 'approved'].includes(i.status));
   const formatsFor = (g) => [
     ...new Set(
@@ -627,15 +633,18 @@ export async function approveItemGraphics(db, owner, pubId, itemId, input, wait,
         .filter((f) => f === item.format || g.formats.includes(f)),
     ),
   ];
-  const result = await approveGraphics(
-    db,
-    owner,
-    set.map((g) => ({ projectId: g.projectId, formats: formatsFor(g) })),
-    { render: true, adjustFormats: true, wait },
-  );
-  await event(db, item.id, 'graphics-approved', actor, {
-    graphics: result.approved.map(({ projectId, revision, previews }) => ({ projectId, revision, formats: previews.map((p) => p.format) })),
-  });
+  const result = set.length
+    ? await approveGraphics(
+        db,
+        owner,
+        set.map((g) => ({ projectId: g.projectId, formats: formatsFor(g) })),
+        { render: true, adjustFormats: true, wait },
+      )
+    : { approved: [], graphics: [] };
+  if (set.length)
+    await event(db, item.id, 'graphics-approved', actor, {
+      graphics: result.approved.map(({ projectId, revision, previews }) => ({ projectId, revision, formats: previews.map((p) => p.format) })),
+    });
   let publication = await publicationView(db, owner, pubId);
   const current = publication.items.find((i) => i.id === itemId);
   const repeated = (current.variety?.warnings.length ?? 0) > 0;
@@ -712,6 +721,16 @@ export async function publicationPackage(db, owner, pubId) {
     for (const [name, text] of Object.entries(channelTexts(item, item.graphic))) contents[`${folder}/${name}`] = strToU8(text);
     const set = [item.graphic, ...item.extraGraphics].filter(Boolean);
     for (const [index, graphic] of set.entries()) {
+      if (graphic.custom) {
+        const image = await customImageFile(db, owner, graphic.exportJobId);
+        if (!image) fail(409, `Własny obraz „${graphic.name}” nie jest już dostępny. Wgraj go ponownie.`);
+        const prefix = set.length > 1 ? `${String(index + 1).padStart(2, '0')}-` : '';
+        const bytes = await fs.readFile(image.path);
+        total += bytes.length;
+        if (total > 128 * 1024 * 1024) fail(413, 'Paczka przekracza 128 MB');
+        contents[`${folder}/${prefix}${image.name}`] = new Uint8Array(bytes);
+        continue;
+      }
       const job = await db.studioJob.findUnique({ where: { id: graphic.exportJobId } });
       if (!job || new Date(job.result?.expiresAt || 0) <= new Date()) fail(409, `Eksport grafiki „${graphic.name}” wygasł. Wygeneruj go ponownie.`);
       // A set keeps its order in the file names (01-…, 02-…): the cover goes first in the carousel or album.
