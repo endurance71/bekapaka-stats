@@ -45,7 +45,7 @@ function fakeDb({ row, autoPublish = true } = {}) {
       create: vi.fn(async ({ data }) => events.push(data)),
     },
     studioPublicationItem: {
-      findUnique: vi.fn(async () => ({ status: db.row.status, revision: db.row.revision })),
+      findUnique: vi.fn(async () => ({ status: db.row.status, revision: db.row.revision, approvedHash: db.row.approvedHash ?? 'h1' })),
       findMany: vi.fn(async ({ where }) => (db.row.status === where.status ? [{ id: ITEM, publicationId: PUB, revision: db.row.revision }] : [])),
       updateMany: vi.fn(async ({ where, data }) => {
         if (db.row.id !== where.id || db.row.status !== where.status || db.row.revision !== where.revision) return { count: 0 };
@@ -103,10 +103,38 @@ describe('publishWebsite: the channel changes while it is being published', () =
   });
 });
 
+describe('publishWebsite: only the revision moves while it is being published', () => {
+  it('still records it as published when the approval stayed (e.g. the date was moved), no false conflict', async () => {
+    const db = fakeDb({ row: { id: ITEM, status: 'approved', revision: 4, approvedHash: 'h1' } });
+    state.hook = async () => Object.assign(db.row, { revision: 5 });
+    await publishWebsite(db, 'owner', PUB, ITEM, 4);
+    expect(db.row.status).toBe('published');
+    expect(db.events.map((e) => e.action)).toEqual(['published']);
+  });
+
+  it('is a conflict when the approval itself changed meanwhile (new approval hash)', async () => {
+    const db = fakeDb({ row: { id: ITEM, status: 'approved', revision: 4, approvedHash: 'h1' } });
+    state.hook = async () => Object.assign(db.row, { revision: 5, approvedHash: 'h2' });
+    await expect(publishWebsite(db, 'owner', PUB, ITEM, 4)).rejects.toMatchObject({ status: 409 });
+    expect(db.row.status).toBe('approved');
+    expect(db.events.map((e) => e.action)).toEqual(['publish-conflict']);
+  });
+});
+
 describe('publishDueWebsite', () => {
   it('publishes an approved channel that is due', async () => {
     const db = fakeDb({ row: { id: ITEM, status: 'approved', revision: 4 } });
     expect(await publishDueWebsite(db, 'owner', new Date())).toEqual([ITEM]);
+  });
+
+  it('does not retry a channel after publish-conflict once it is a draft', async () => {
+    const db = fakeDb({ row: { id: ITEM, status: 'approved', revision: 4 } });
+    state.hook = async () => Object.assign(db.row, { status: 'draft', revision: 5 });
+    expect(await publishDueWebsite(db, 'owner', new Date())).toEqual([]);
+    expect(db.events.map((e) => e.action)).toEqual(['publish-conflict', 'publish-failed']);
+    cmsCalls.length = 0;
+    expect(await publishDueWebsite(db, 'owner', new Date(Date.now() + 11 * 60_000))).toEqual([]);
+    expect(cmsCalls).toEqual([]);
   });
 
   it('skips a channel that was taken back to a draft: asks only for approved ones and calls no CMS', async () => {

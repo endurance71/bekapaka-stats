@@ -266,7 +266,7 @@ async function publish(db, owner, pubId, itemId, expectedRevision, actor) {
   }
   const { slug } = await lastSync(db, item.id);
   // The variant may have been taken back to a draft (or changed) while the draft was syncing: look once more right before going live.
-  const current = await db.studioPublicationItem.findUnique({ where: { id: item.id }, select: { status: true, revision: true } });
+  const current = await db.studioPublicationItem.findUnique({ where: { id: item.id }, select: { status: true, revision: true, approvedHash: true } });
   if (!current || current.status !== 'approved') fail(409, 'Wariant przestał być zatwierdzony, więc nie został opublikowany.');
   await cms(`/api/news-posts/${item.externalId}`, { method: 'PUT', query: { status: 'published' }, body: { data: { publishedAtCustom: new Date().toISOString() } } });
   const revalidated = await revalidateSite();
@@ -274,10 +274,17 @@ async function publish(db, owner, pubId, itemId, expectedRevision, actor) {
   const recorded = await db.$transaction(async (tx) => {
     // Approval stays valid: syncing the draft only stored the CMS ids, not a copy change.
     // Only the variant as it was approved becomes published; a change made meanwhile is never overwritten.
-    const marked = await tx.studioPublicationItem.updateMany({
-      where: { id: item.id, status: 'approved', revision: current.revision },
-      data: { status: 'published', publishedAt: new Date(), externalUrl: url, error: null, revision: { increment: 1 } },
-    });
+    const markPublished = (revision) =>
+      tx.studioPublicationItem.updateMany({
+        where: { id: item.id, status: 'approved', revision },
+        data: { status: 'published', publishedAt: new Date(), externalUrl: url, error: null, revision: { increment: 1 } },
+      });
+    let marked = await markPublished(current.revision);
+    if (!marked.count) {
+      // Only the revision moved (e.g. the date was changed, the approval stayed): the article that went live is the approved one.
+      const now = await tx.studioPublicationItem.findUnique({ where: { id: item.id }, select: { status: true, revision: true, approvedHash: true } });
+      if (now?.status === 'approved' && now.approvedHash === current.approvedHash) marked = await markPublished(now.revision);
+    }
     if (!marked.count) return false;
     await tx.studioPublishEvent.create({ data: { itemId: item.id, action: 'published', actor, payload: { url, cms: true, documentId: item.externalId, revalidated } } });
     return true;
