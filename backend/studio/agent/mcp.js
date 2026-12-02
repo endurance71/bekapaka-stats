@@ -19,8 +19,9 @@ import { fail } from '../config.js';
 import { logGeneration } from '../../ai-engine/log.js';
 import { approveChannelGraphics, renderChannelPreviews, resolveSignedLink } from './graphics.js';
 import { acceptPublication, listPhotos, updateChannelGraphic } from './accept.js';
-import { archiveDraftPublication, reopenChannel, rescheduleChannel } from './changes.js';
-import { customImageInput, decodeBase64Image, fetchImage, setCustomImage } from '../publications/custom-images.js';
+import { archiveDraftPublication, reopenChannel, rescheduleChannel, updatePublicationFacts } from './changes.js';
+import { signedUploadUrl, uploadRoutes } from './uploads.js';
+import { customImageInput, decodeBase64Image, fetchImage, MAX_IMAGE_BYTES, setCustomImage } from '../publications/custom-images.js';
 
 const json = (data) => ({ content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] });
 const uuid = z.string().uuid();
@@ -260,6 +261,71 @@ export const tools = [
     },
   },
   {
+    name: 'update_facts',
+    description:
+      'Poprawia fakty istniejącej roboczej publikacji: data i godzina (date, ISO 8601 z przesunięciem strefy, np. 2026-12-06T14:40:00+01:00), notatki (notes), miejsce (venue), wstęp (entryInfo), rywal, kolejka, tytuł i inne pola publiczne. Podajesz tylko pola do zmiany. Zmiana przechodzi też do roboczych grafik kanałów (pola, które wciąż mają starą wartość z faktów). Fakty wymagają potem ponownego potwierdzenia: robi to accept_publication po akceptacji właściciela. Teksty kanałów nie zmieniają się same: po zmianie popraw je (propose_copy); lint pokaże godziny niezgodne z faktami. Zatwierdzone kanały najpierw cofnij (reopen_channel). Nie twórz nowego szkicu tylko po to, by zmienić godzinę.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        publicationId: { type: 'string' },
+        facts: {
+          type: 'object',
+          description: 'Pola do zmiany: title, competition, round, opponent, date, originalDate, venue, entryInfo, person, partner, edition, notes, link',
+        },
+        title: { type: 'string', description: 'Nowa nazwa publikacji w Studio (opcjonalnie)' },
+      },
+      required: ['publicationId', 'facts'],
+    },
+    scope: 'draft',
+    run: async (db, owner, args) => {
+      const { view, changed, graphics } = await updatePublicationFacts(db, owner, uuid.parse(args.publicationId), args.facts, { title: args.title });
+      return json({
+        changed,
+        graphicsUpdated: graphics,
+        note: changed.length
+          ? 'Fakty zmienione. Popraw teksty kanałów, które je powtarzają (lint), pokaż grafiki (render_graphics) i teksty właścicielowi; accept_publication potwierdzi fakty po jego akceptacji.'
+          : 'Fakty bez zmian.',
+        publication: agentView(view),
+      });
+    },
+  },
+  {
+    name: 'request_image_upload',
+    description:
+      'Daje jednorazowy adres (ważny 15 minut) do wysłania własnego obrazu z pliku, bez publicznego linku i bez base64: PNG, JPEG albo WebP do 8 MB. Wyślij surowy plik, np. curl -sS --data-binary @plik.png -H "Content-Type: image/png" "<uploadUrl>". Obraz trafia w to samo miejsce i podlega tym samym zasadom co upload_publication_image (kanał roboczy, proporcje formatu kanału; index 1 = okładka). Adres nie zawiera tokenu; po wygaśnięciu poproś o nowy.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        publicationId: { type: 'string' },
+        channel: channelEnum,
+        index: { type: 'number', description: 'Numer grafiki w zestawie (1 = okładka)' },
+        name: { type: 'string', description: 'Nazwa pliku (opcjonalnie)' },
+      },
+      required: ['publicationId', 'channel'],
+    },
+    scope: 'draft',
+    run: async (db, owner, args, agent) => {
+      const input = z
+        .object({ publicationId: uuid, channel: z.enum(channelIds), index: z.number().int().min(1).max(10).default(1), name: z.string().trim().min(1).max(120).optional() })
+        .parse(args);
+      const p = await publicationView(db, owner, input.publicationId);
+      if (p.status === 'archived') fail(409, 'Publikacja jest zarchiwizowana');
+      const item = p.items.find((i) => i.channel === input.channel);
+      if (!item) fail(404, 'Publikacja nie ma tego kanału');
+      if (item.status !== 'draft') fail(409, `Kanał ma status „${item.status}” — własny obraz można zmieniać tylko w roboczym kanale`);
+      if (input.index > 1 + (item.extraGraphics || []).length) fail(404, 'Ten kanał nie ma grafiki o takim numerze');
+      const { url, expiresAt } = signedUploadUrl(agent, input);
+      const uploadUrl = input.name ? `${url}&${new URLSearchParams({ name: input.name })}` : url;
+      return json({
+        uploadUrl,
+        expiresAt,
+        method: 'PUT albo POST, treść = surowy plik',
+        maxBytes: MAX_IMAGE_BYTES,
+        example: `curl -sS --data-binary @plik.png -H "Content-Type: image/png" "${uploadUrl}"`,
+      });
+    },
+  },
+  {
     name: 'archive_publication',
     description:
       'Archiwizuje roboczą publikację (np. nieaktualny szkic lub duplikat). Tylko gdy wszystkie jej kanały są jeszcze robocze albo pominięte; zatwierdzonej i opublikowanej nie ruszaj, zapytaj właściciela. Niczego nie usuwa: właściciel przywróci ją w Studio (archiwum w list_publications ze status: archived).',
@@ -352,7 +418,7 @@ export const tools = [
   {
     name: 'upload_publication_image',
     description:
-      'Wgrywa własny obraz (PNG, JPEG albo WebP, do 8 MB) w miejsce grafiki Studio w roboczym kanale publikacji: dla kanału website jest to okładka artykułu, dla FB i IG grafika posta. Podaj dokładnie jedno: url (publiczny https, bez adresów wewnętrznych) albo base64 (tylko małe pliki). Obraz musi mieć proporcje formatu kanału (post 4:5 = 1080×1350, relacja 9:16, poziomo 16:9, kwadrat) i co najmniej połowę jego szerokości. index = numer grafiki w zestawie (1 = okładka). Taki kanał nie wymaga renderu ani eksportu Studio: get_publication pokazuje customImage, a accept_publication zatwierdza go z obrazem. Obraz ma być taki, jaki właściciel zobaczy i zaakceptuje (zdjęcia osób tylko ze zgodą). clear: true przywraca grafikę Studio. Nowy obraz unieważnia wcześniejsze zatwierdzenie, więc działa tylko w kanale roboczym.',
+      'Wgrywa własny obraz (PNG, JPEG albo WebP, do 8 MB) w miejsce grafiki Studio w roboczym kanale publikacji: dla kanału website jest to okładka artykułu, dla FB i IG grafika posta. Podaj dokładnie jedno: url (publiczny https, bez adresów wewnętrznych) albo base64 (tylko małe pliki). Plik z dysku bez publicznego linku (np. PNG 1–8 MB) wyślij przez request_image_upload. Obraz musi mieć proporcje formatu kanału (post 4:5 = 1080×1350, relacja 9:16, poziomo 16:9, kwadrat) i co najmniej połowę jego szerokości. index = numer grafiki w zestawie (1 = okładka). Taki kanał nie wymaga renderu ani eksportu Studio: get_publication pokazuje customImage, a accept_publication zatwierdza go z obrazem. Obraz ma być taki, jaki właściciel zobaczy i zaakceptuje (zdjęcia osób tylko ze zgodą). clear: true przywraca grafikę Studio. Nowy obraz unieważnia wcześniejsze zatwierdzenie, więc działa tylko w kanale roboczym.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -594,6 +660,8 @@ export function mcpRoutes(router, db) {
     res.attachment(file.name);
     res.sendFile(file.path);
   });
+  // Own images sent as raw files to a signed address from request_image_upload.
+  uploadRoutes(router, db);
   router.all('/mcp', async (req, res) => {
     res.set('Cache-Control', 'no-store');
     if (!ownerId()) return res.status(503).json({ error: 'Studio czeka na konfigurację właściciela' });
