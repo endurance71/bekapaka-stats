@@ -16,7 +16,7 @@ vi.mock('../../studio/publications/custom-images.js', async (importOriginal) => 
   customImageFile: vi.fn(async () => ({ storageKey: 'k', sha256: 'sha' })),
 }));
 
-const { publishWebsite, publishDueWebsite } = await import('../../studio/publications/website.js');
+const { publishWebsite, publishDueWebsite, syncWebsiteDraft } = await import('../../studio/publications/website.js');
 const { reopenChannel } = await import('../../studio/agent/changes.js');
 const { tools } = await import('../../studio/agent/mcp.js');
 const { updateItem } = await import('../../studio/publications/service.js');
@@ -118,6 +118,44 @@ describe('publishWebsite: only the revision moves while it is being published', 
     await expect(publishWebsite(db, 'owner', PUB, ITEM, 4)).rejects.toMatchObject({ status: 409 });
     expect(db.row.status).toBe('approved');
     expect(db.events.map((e) => e.action)).toEqual(['publish-conflict']);
+  });
+});
+
+describe('syncWebsiteDraft: author of the cover record', () => {
+  const sync = async (graphic) => {
+    state.view = { id: PUB, title: 'Wynik', facts: { date: '2026-12-02' }, items: [viewItem({ status: 'draft', graphic })] };
+    const db = fakeDb({ row: { id: ITEM, status: 'draft', revision: 4 } });
+    db.studioJob = { findFirst: vi.fn(async () => ({ id: 'j1', result: { expiresAt: new Date(Date.now() + 3600_000).toISOString(), files: [{ key: 'feed', mime: 'image/png' }] } })) };
+    db.studioExport = { findUnique: vi.fn(async () => ({ manifest: { assets: [] } })) };
+    db.studioPublishEvent.findFirst = vi.fn(async () => ({ payload: { coverSha: 'sha', coverFileId: 1, coverUrl: '/uploads/c.png', slug: 'wynik', copyHash: 'x' } }));
+    await syncWebsiteDraft(db, 'owner', PUB, ITEM);
+    return cmsCalls.find((c) => c.url.includes('/api/media-records'));
+  };
+
+  it('own cover image: the media record has no author (null), consent unchanged', async () => {
+    fetch.mockImplementation(async (url, init) => {
+      cmsCalls.push({ url: String(url), method: init?.method, body: init?.body ? JSON.parse(init.body) : undefined });
+      return new Response(JSON.stringify({ data: { documentId: 'doc-1' } }), { status: 200, headers: { 'content-type': 'application/json' } });
+    });
+    const call = await sync({ custom: true, exportJobId: PUB });
+    expect(call.body.data.author).toBeNull();
+    expect(call.body.data.consentStatus).toBe('not_required');
+  });
+});
+
+describe('syncWebsiteDraft: Studio graphic cover keeps its author', () => {
+  it('a graphic exported by Studio still gets "BeKaPaKa Studio"', async () => {
+    const db = fakeDb({ row: { id: ITEM, status: 'draft', revision: 4 } });
+    state.view = { id: PUB, title: 'Wynik', facts: { date: '2026-12-02' }, items: [viewItem({ status: 'draft', graphic: { exportJobId: 'j1' } })] };
+    db.studioJob = { findFirst: vi.fn(async () => ({ id: 'j1', result: { expiresAt: new Date(Date.now() + 3600_000).toISOString(), files: [{ key: 'feed', mime: 'image/png', sha256: 'sha', storageKey: 'k' }] } })) };
+    db.studioExport = { findUnique: vi.fn(async () => ({ manifest: { assets: [] } })) };
+    db.studioPublishEvent.findFirst = vi.fn(async () => ({ payload: { coverSha: 'sha', coverFileId: 1, coverUrl: '/uploads/c.png', slug: 'wynik', copyHash: 'x' } }));
+    fetch.mockImplementation(async (url, init) => {
+      cmsCalls.push({ url: String(url), method: init?.method, body: init?.body ? JSON.parse(init.body) : undefined });
+      return new Response(JSON.stringify({ data: { documentId: 'doc-1' } }), { status: 200, headers: { 'content-type': 'application/json' } });
+    });
+    await syncWebsiteDraft(db, 'owner', PUB, ITEM);
+    expect(cmsCalls.find((c) => c.url.includes('/api/media-records')).body.data.author).toBe('BeKaPaKa Studio');
   });
 });
 

@@ -102,7 +102,7 @@ async function coverFile(db, owner, item) {
   if (item.graphic?.custom) {
     const image = await customImageFile(db, owner, item.graphic.exportJobId);
     if (!image) fail(409, 'Własna okładka nie jest już dostępna. Wgraj ją ponownie.');
-    return { file: { storageKey: image.storageKey, sha256: image.sha256, mime: 'image/png' }, assets: [] };
+    return { file: { storageKey: image.storageKey, sha256: image.sha256, mime: 'image/png' }, assets: [], custom: true };
   }
   if (!item.graphic?.exportJobId) fail(422, 'Wygeneruj eksport grafiki — okładka artykułu pochodzi z eksportu.');
   const job = await db.studioJob.findFirst({ where: { id: item.graphic.exportJobId, ownerId: owner } });
@@ -137,7 +137,7 @@ async function syncDraft(db, owner, pubId, itemId) {
   if (item.status === 'skipped') fail(409, 'Kanał strony jest pominięty');
   if (hasErrors(lintCopy('website', item.copy, view.facts))) fail(422, 'Popraw błędy w tekście artykułu przed zapisem do CMS');
   const previous = await lastSync(db, item.id);
-  const { file, assets } = await coverFile(db, owner, item);
+  const { file, assets, custom } = await coverFile(db, owner, item);
 
   let cover = previous && previous.coverSha === file.sha256 ? { id: previous.coverFileId, url: previous.coverUrl } : null;
   if (!cover) {
@@ -148,8 +148,8 @@ async function syncDraft(db, owner, pubId, itemId) {
     const [uploaded] = await cms('/api/upload', { method: 'POST', form });
     cover = { id: uploaded.id, url: uploaded.url };
   }
-  // The site shows a cover only with a published media record (alt, author, consent).
-  const record = { url: cover.url, media: cover.id, alt: (item.copy.coverAlt || item.copy.title).slice(0, 250), author: authorFor(assets), consentStatus: consentFor(assets) };
+  // The site shows a cover only with a published media record (alt, consent). A cover the owner uploaded himself has no author (owner's decision 2.12); needs the CMS where `author` is optional.
+  const record = { url: cover.url, media: cover.id, alt: (item.copy.coverAlt || item.copy.title).slice(0, 250), author: custom ? null : authorFor(assets), consentStatus: consentFor(assets) };
   const mediaRecordId =
     previous?.mediaRecordId && previous.coverUrl === cover.url
       ? (await cms(`/api/media-records/${previous.mediaRecordId}`, { method: 'PUT', query: { status: 'published' }, body: { data: record } })).data.documentId
