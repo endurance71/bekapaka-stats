@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { approvedMedia } from '../lib/data/media-review'
 describe('Media publication gate', () => {
@@ -9,19 +11,32 @@ describe('Media publication gate', () => {
       )
     ).toBeUndefined()
   )
-  it('requires individual alt and author', () => {
+  it('requires an individual alt text', () =>
     expect(
       approvedMedia(
         [{ url: '/a.jpg', alt: '', author: 'Autor', consentStatus: 'granted' }],
         '/a.jpg'
       )
-    ).toBeUndefined()
-    expect(
-      approvedMedia(
-        [{ url: '/a.jpg', alt: 'Opis', author: '', consentStatus: 'granted' }],
-        '/a.jpg'
-      )
-    ).toBeUndefined()
+    ).toBeUndefined())
+  it.each(['granted', 'not_required'] as const)(
+    'accepts a %s image without an author (no credit is shown)',
+    (consentStatus) => {
+      for (const author of ['', undefined, '  ']) {
+        const found = approvedMedia([{ url: '/a.jpg', alt: 'Opis', author, consentStatus }], '/a.jpg')
+        expect(found?.alt).toBe('Opis')
+      }
+    }
+  )
+  it.each(['unknown', 'revoked'] as const)('still rejects %s consent when there is no author either', (consentStatus) =>
+    expect(approvedMedia([{ url: '/a.jpg', alt: 'Opis', consentStatus }], '/a.jpg')).toBeUndefined()
+  )
+  it('the CMS does not require an author on a media record (existing records keep theirs)', () => {
+    const schema = JSON.parse(
+      readFileSync(resolve(__dirname, '../../cms-app/src/api/media-record/content-types/media-record/schema.json'), 'utf8')
+    )
+    expect(schema.attributes.author).toEqual({ type: 'string' })
+    expect(schema.attributes.alt.required).toBe(true)
+    expect(schema.attributes.consentStatus.required).toBe(true)
   })
   it('accepts a reviewed record', () =>
     expect(
