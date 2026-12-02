@@ -3,7 +3,8 @@ export type MediaRecord = {
   url: string
   alt: string
   caption?: string
-  author: string
+  // Optional: an image without a credited author is shown without a „Fot.” line.
+  author?: string
   consentStatus: 'unknown' | 'granted' | 'not_required' | 'revoked'
 }
 export function approvedMedia(records: MediaRecord[], url: string | undefined) {
@@ -13,9 +14,7 @@ export function approvedMedia(records: MediaRecord[], url: string | undefined) {
       toAbsoluteCmsUrl(record.url) === toAbsoluteCmsUrl(url) &&
       ['granted', 'not_required'].includes(record.consentStatus) &&
       typeof record.alt === 'string' &&
-      record.alt.trim() &&
-      typeof record.author === 'string' &&
-      record.author.trim()
+      record.alt.trim()
   )
 }
 export async function getMediaRecords(): Promise<MediaRecord[]> {
