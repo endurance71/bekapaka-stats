@@ -33,19 +33,33 @@ export const customImageInput = z
   .refine((v) => (v.clear ? !v.url && !v.base64 : Boolean(v.url) !== Boolean(v.base64)), 'Podaj dokładnie jedno: url albo base64 (albo clear: true bez obrazu)');
 
 // ---------- safe download ----------
-/** Private, loopback, link-local and other non-public addresses (IPv4 and IPv6). */
+// Everything that is not a public unicast address. A BlockList compares parsed addresses, so every spelling of an
+// address (::ffff:7f00:1, ::ffff:127.0.0.1, 0x7f.1, …) is caught, not only the dotted one. (No ::ffff:0:0/96 rule: Node
+// would then also block every IPv4 address; mapped addresses are unwrapped and judged as IPv4 below.)
+const blocked = new net.BlockList();
+for (const [net4, prefix] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.88.99.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 3]])
+  blocked.addSubnet(net4, prefix, 'ipv4');
+for (const [net6, prefix] of [['::', 96], ['64:ff9b::', 96], ['64:ff9b:1::', 48], ['100::', 64], ['2001::', 32], ['2001:db8::', 32], ['2002::', 16], ['fc00::', 7], ['fe80::', 10], ['fec0::', 10], ['ff00::', 8]])
+  blocked.addSubnet(net6, prefix, 'ipv6');
+
+/** Private, loopback, link-local, mapped/translated and other non-public addresses (IPv4 and IPv6). */
 export function isPrivateAddress(address) {
-  const ip = String(address).toLowerCase();
-  if (net.isIPv4(ip)) {
-    const [a, b] = ip.split('.').map(Number);
-    return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 192 && b === 0) || (a === 198 && (b === 18 || b === 19)) || a >= 224;
+  const ip = String(address).replace(/^\[|\]$/g, '').toLowerCase();
+  if (net.isIPv4(ip)) return blocked.check(ip, 'ipv4');
+  if (!net.isIPv6(ip)) return true;
+  // The URL parser gives every spelling of an IPv6 address one canonical form; an IPv4-mapped one is judged as IPv4.
+  let canonical;
+  try {
+    canonical = new URL(`http://[${ip}]/`).hostname.slice(1, -1);
+  } catch {
+    return true;
   }
-  if (net.isIPv6(ip)) {
-    const mapped = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-    if (mapped) return isPrivateAddress(mapped[1]);
-    return ip === '::' || ip === '::1' || /^f[cd]/.test(ip) || /^fe[89ab]/.test(ip) || ip.startsWith('ff');
+  const mapped = canonical.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (mapped) {
+    const [hi, lo] = [parseInt(mapped[1], 16), parseInt(mapped[2], 16)];
+    return blocked.check(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`, 'ipv4');
   }
-  return true;
+  return blocked.check(canonical, 'ipv6');
 }
 
 /** Only https, no credentials, no IP literal pointing inside, no odd ports. */
@@ -134,6 +148,13 @@ export async function fetchImage(rawUrl, { get = defaultGet } = {}) {
   fail(502, 'Za dużo przekierowań adresu obrazu');
 }
 
+/** A file name that cannot climb out of a folder (ZIP entry, download): no path, no odd characters, never empty. */
+export function safeFileName(value, fallback = 'obraz') {
+  const base = String(value || '').split(/[\\/]/).pop().replace(/\.(png|jpe?g|webp)$/i, '');
+  const clean = base.replace(/[^\p{L}\p{N}._ -]/gu, '-').replace(/\.{2,}/g, '.').replace(/^[.\s-]+|[.\s-]+$/g, '').slice(0, 100);
+  return `${clean || fallback}.png`;
+}
+
 export function decodeBase64Image(value) {
   const clean = value.replace(/^data:image\/[a-z+.-]+;base64,/i, '').replace(/\s+/g, '');
   if (!/^[A-Za-z0-9+/]*={0,2}$/.test(clean) || !clean.length) fail(422, 'base64 jest nieprawidłowy');
@@ -176,7 +197,8 @@ export function withCustomImage(item, index, graphic, custom) {
     ...(graphic || {}),
     projectId: graphic?.projectId ?? (index === 1 ? item.projectId : (item.extraProjectIds || [])[index - 2]) ?? null,
     name: graphic?.name || custom.name,
-    formats: graphic?.formats || [item.format],
+    // The channel's own format must be among the formats, or links to the file would name another one.
+    formats: [...new Set([...(graphic?.formats || []), item.format])],
     format: item.format,
     hasFormat: true,
     valid: true,
@@ -202,6 +224,15 @@ export function assertFits(format, width, height) {
   if (width < target.width * MIN_WIDTH_SHARE) fail(422, `Obraz jest za mały (${width}×${height}); minimum to ${Math.round(target.width * MIN_WIDTH_SHARE)} px szerokości.`);
 }
 
+// The event and the channel's revision change together (a concurrent approval or edit makes this a 409).
+async function recordAndBump(db, item, data) {
+  return db.$transaction(async (tx) => {
+    const updated = await tx.studioPublicationItem.updateMany({ where: { id: item.id, revision: item.revision }, data: { revision: { increment: 1 } } });
+    if (!updated.count) fail(409, 'Kanał zmienił się na innym urządzeniu. Odśwież widok i spróbuj ponownie.');
+    return tx.studioPublishEvent.create({ data: { itemId: item.id, ...data } });
+  });
+}
+
 /**
  * Stores an image for place `index` of a channel's graphics (draft channels only) and records who put it there, or,
  * with `buffer` null, clears it so the channel goes back to its Studio graphic. Returns the new state of the place.
@@ -212,7 +243,7 @@ export async function setCustomImage(db, owner, { publication, item, index, buff
   if (!item.graphic) fail(422, 'Ten kanał nie ma grafiki');
   if (index > 1 + (item.extraGraphics || []).length) fail(404, 'Ten kanał nie ma grafiki o takim numerze');
   if (!buffer) {
-    await db.studioPublishEvent.create({ data: { itemId: item.id, action: 'custom-image-cleared', actor, payload: { index } } });
+    await recordAndBump(db, item, { action: 'custom-image-cleared', actor, payload: { index } });
     return { index, cleared: true };
   }
   // Look at the image first: a broken file or wrong proportions are refused before anything is stored.
@@ -226,7 +257,7 @@ export async function setCustomImage(db, owner, { publication, item, index, buff
   const swap = meta.orientation >= 5;
   assertFits(item.format, swap ? meta.height : meta.width, swap ? meta.width : meta.height);
   const saved = await saveImage(buffer);
-  const payload = { index, storageKey: saved.storageKey, format: item.format, width: saved.width, height: saved.height, sha256: saved.contentHash, name: (name || `${item.channel}-${index}`).replace(/\.(png|jpe?g|webp)$/i, '').slice(0, 100) + '.png', source };
-  const event = await db.studioPublishEvent.create({ data: { itemId: item.id, action: 'custom-image', actor, payload } });
+  const payload = { index, storageKey: saved.storageKey, format: item.format, width: saved.width, height: saved.height, sha256: saved.contentHash, name: safeFileName(name, `${item.channel}-${index}`), source };
+  const event = await recordAndBump(db, item, { action: 'custom-image', actor, payload });
   return { index, eventId: event.id, width: saved.width, height: saved.height, sha256: saved.contentHash, name: payload.name };
 }

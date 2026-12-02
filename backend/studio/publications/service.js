@@ -12,7 +12,7 @@ import { matchReport } from './match-report.js';
 import { currentSponsorFooter } from './sponsors.js';
 import { projectView, validation } from '../service.js';
 import { approveGraphics } from './graphics-approval.js';
-import { customImageFile, customImagesFor, withCustomImage } from './custom-images.js';
+import { customImageFile, customImagesFor, safeFileName, withCustomImage } from './custom-images.js';
 import { channelIds, channels, copySchemas, factsSchema } from './channels.js';
 import { graphicFormats, itemGraphicKeys, playbook } from './playbooks.js';
 import { ownAcronym, setContent } from './match-graphics.js';
@@ -728,7 +728,7 @@ export async function publicationPackage(db, owner, pubId) {
         const bytes = await fs.readFile(image.path);
         total += bytes.length;
         if (total > 128 * 1024 * 1024) fail(413, 'Paczka przekracza 128 MB');
-        contents[`${folder}/${prefix}${image.name}`] = new Uint8Array(bytes);
+        contents[`${folder}/${prefix}${safeFileName(image.name)}`] = new Uint8Array(bytes);
         continue;
       }
       const job = await db.studioJob.findUnique({ where: { id: graphic.exportJobId } });
