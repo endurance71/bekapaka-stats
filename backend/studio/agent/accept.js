@@ -33,6 +33,12 @@ export async function listPhotos(db, owner, { query = '', limit = 8 } = {}) {
   };
 }
 
+// ISO 8601 with a zone offset, in a sane range (rules out year 0000 and similar slips).
+const isoDate = z
+  .string()
+  .datetime({ offset: true })
+  .refine((v) => Date.parse(v) >= Date.UTC(2020, 0, 1) && Date.parse(v) < Date.UTC(2100, 0, 1), 'Data poza zakresem 2020–2099');
+
 const graphicInput = z
   .object({
     publicationId: z.string().uuid(),
@@ -45,6 +51,15 @@ const graphicInput = z
     visualStyle: z.string().max(40).optional(),
     // Layout variant of the family (list in `layouts`); sets the composition style with it.
     designVariant: z.number().int().min(1).max(10).optional(),
+    // Terminarz: the dates the graphic lists (replaces the whole list, kept in date order) and its main date and time.
+    schedule: z
+      .array(z.object({ date: isoDate, opponent: z.string().trim().min(1).max(100), round: z.string().trim().max(30).default('') }).strict())
+      .min(1)
+      .max(60)
+      .optional(),
+    date: isoDate.optional(),
+    // Shirt number on a player graphic or a jersey composition; an empty string clears it.
+    number: z.string().trim().regex(/^\d{1,3}$/).or(z.literal('')).optional(),
     // Text on the neutral rival shield when the library has no logo of this rival; Studio guesses it from the name.
     opponentShort: z
       .string()
@@ -56,7 +71,7 @@ const graphicInput = z
   })
   .strict();
 
-/** Sets the headline, photo, composition or rival shield text of one graphic of a channel; returns what still blocks it. */
+/** Sets the headline, photo, composition, rival shield text, schedule dates or shirt number of one graphic of a channel; returns what still blocks it. */
 export async function updateChannelGraphic(db, owner, input) {
   const a = graphicInput.parse(input);
   const p = await publicationView(db, owner, a.publicationId);
@@ -101,6 +116,20 @@ export async function updateChannelGraphic(db, owner, input) {
     if (layout.legacy) delete payload.designVariant;
     else payload.designVariant = layout.n;
   }
+  if (a.schedule !== undefined || a.date !== undefined) {
+    if (postType(payload.postType)?.id !== 'schedule') fail(422, 'Daty przyjmuje tylko grafika Terminarz');
+    const earliest = (list) => (list?.length ? [...list].sort((x, y) => Date.parse(x.date) - Date.parse(y.date))[0].date : undefined);
+    const before = earliest(payload.content.schedule);
+    if (a.schedule !== undefined) payload.content.schedule = [...a.schedule].sort((x, y) => Date.parse(x.date) - Date.parse(y.date));
+    if (a.date !== undefined) payload.content.date = a.date;
+    // The graphic needs one main date and time: without one given, the earliest listed date is used (also when the
+    // list is replaced and the main date was only the earliest of the old list; a date set by hand stays).
+    else if (!payload.content.date || payload.content.date === before) payload.content.date = earliest(payload.content.schedule) ?? payload.content.date;
+  }
+  if (a.number !== undefined) {
+    if (postType(payload.postType)?.family !== 'player' && payload.visualStyle !== 'jersey') fail(422, 'Ta grafika nie ma numeru zawodnika');
+    payload.content.number = a.number;
+  }
   const updated = await updateProject(db, owner, view.id, view.currentRevision, payload);
   const report = await validation(db, owner, updated);
   // Approvals are what accept_publication records after the owner's OK; the rest is the agent's to fix.
@@ -113,6 +142,9 @@ export async function updateChannelGraphic(db, owner, input) {
     body: updated.payload.content.body,
     subtitle: updated.payload.content.subtitle,
     opponentShort: updated.payload.content.opponentShort,
+    date: updated.payload.content.date,
+    schedule: updated.payload.content.schedule,
+    number: updated.payload.content.number,
     photoAssetId: updated.payload.content.photoAssetId,
     visualStyle: updated.payload.visualStyle,
     designVariant: type ? projectVariant(type, updated.payload)?.n ?? null : null,

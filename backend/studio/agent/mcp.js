@@ -19,6 +19,8 @@ import { fail } from '../config.js';
 import { logGeneration } from '../../ai-engine/log.js';
 import { approveChannelGraphics, renderChannelPreviews, resolveSignedLink } from './graphics.js';
 import { acceptPublication, listPhotos, updateChannelGraphic } from './accept.js';
+import { archiveDraftPublication, reopenChannel, rescheduleChannel } from './changes.js';
+import { customImageInput, decodeBase64Image, fetchImage, setCustomImage } from '../publications/custom-images.js';
 
 const json = (data) => ({ content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] });
 const uuid = z.string().uuid();
@@ -84,7 +86,7 @@ function agentView(p) {
       lint: i.issues,
       blockers: i.ready,
       // Post-match set: the cover and further graphics in order (carousel on Instagram, album on Facebook).
-      graphics: [i.graphic, ...(i.extraGraphics || [])].filter(Boolean).map((g) => ({ name: g.name, postType: g.postType, valid: g.valid, exported: !!g.exportJobId, errors: (g.errors || []).map((e) => e.message) })),
+      graphics: [i.graphic, ...(i.extraGraphics || [])].filter(Boolean).map((g) => ({ name: g.name, postType: g.postType, valid: g.valid, exported: !!g.exportJobId, ...(g.custom ? { customImage: { width: g.custom.width, height: g.custom.height, name: g.custom.name } } : {}), errors: (g.errors || []).map((e) => e.message) })),
       // Feed repetition (same composition or background as recent posts) — the owner must accept it on approval.
       variety: i.variety ? { composition: i.variety.composition, warnings: i.variety.warnings.map((w) => w.message) } : undefined,
       plannedAt: i.plannedAt,
@@ -209,7 +211,7 @@ export const tools = [
   {
     name: 'schedule_publication',
     description:
-      'Ustawia termin publikacji (ISO 8601 z przesunięciem strefy, np. 2026-10-15T18:00:00+02:00). Bez channel ustawia termin całej publikacji i wszystkich nieopublikowanych kanałów; z channel zmienia termin jednego roboczego kanału. Opcjonalnie zmienia nazwę.',
+      'Ustawia termin publikacji (ISO 8601 z przesunięciem strefy, np. 2026-10-15T18:00:00+02:00). Bez channel ustawia termin całej publikacji i wszystkich nieopublikowanych kanałów; z channel zmienia termin jednego kanału roboczego albo już zatwierdzonego (zatwierdzenie zostaje, zmiana trafia do historii). Przyspieszenie terminu zatwierdzonego kanału (np. artykuł „teraz”, co wypuszcza go na stronie w ciągu minuty) wymaga ownerApproval, czyli dosłownej odpowiedzi właściciela; przesunięcie na później nie. Dotyczy to też ustawiania terminu bez channel. Opublikowanego i pominiętego kanału nie przestawia. Opcjonalnie zmienia nazwę.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -217,24 +219,55 @@ export const tools = [
         plannedAt: { type: 'string' },
         channel: channelEnum,
         title: { type: 'string' },
+        ownerApproval: { type: 'string', description: 'Dosłowna odpowiedź właściciela; wymagana, gdy przyspieszasz termin zatwierdzonego kanału' },
       },
       required: ['publicationId'],
     },
     scope: 'draft',
     run: async (db, owner, args) => {
       const id = uuid.parse(args.publicationId);
+      const ownerApproval = z.string().trim().min(2).max(500).optional().parse(args.ownerApproval);
       const plannedAt = args.plannedAt === undefined ? undefined : new Date(z.string().datetime({ offset: true }).parse(args.plannedAt)).toISOString();
       let p = await publicationView(db, owner, id);
       if (args.channel) {
-        const item = p.items.find((i) => i.channel === args.channel);
-        if (!item) return { isError: true, ...json({ error: 'Ta publikacja nie ma takiego kanału' }) };
-        if (item.status !== 'draft') return { isError: true, ...json({ error: `Kanał ma status „${item.status}” — agent może przestawiać tylko robocze kanały` }) };
-        if (plannedAt) p = await updateItem(db, owner, id, item.id, { expectedRevision: item.revision, plannedAt }, 'agent');
+        if (plannedAt) p = await rescheduleChannel(db, owner, p, args.channel, plannedAt, { ownerApproval });
+        else if (!p.items.some((i) => i.channel === args.channel)) fail(404, 'Ta publikacja nie ma takiego kanału');
       } else if (plannedAt) {
-        p = await updatePublication(db, owner, id, { expectedRevision: p.revision, plannedAt });
+        p = await updatePublication(db, owner, id, { expectedRevision: p.revision, plannedAt }, { actor: 'agent', guardApproved: true, ownerApproval });
       }
       if (args.title) p = await updatePublication(db, owner, id, { expectedRevision: p.revision, title: String(args.title) });
       return json({ id: p.id, title: p.title, plannedAt: p.plannedAt, channels: p.items.map((i) => ({ channel: i.channel, status: i.status, plannedAt: i.plannedAt })) });
+    },
+  },
+  {
+    name: 'reopen_channel',
+    description:
+      'Cofa jeden zatwierdzony kanał publikacji do roboczego, np. gdy właściciel zmienił decyzję o tekście przed wyjściem artykułu. Tylko z ownerApproval, czyli dosłowną odpowiedzią właściciela (zapisuje się w historii kanału). Po cofnięciu kanał nie wychodzi sam, tekst znów można zmienić przez propose_copy, a przed publikacją potrzebna jest nowa akceptacja właściciela (accept_publication). Inne kanały publikacji zostają zatwierdzone. Kanału opublikowanego nie cofnie.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        publicationId: { type: 'string' },
+        channel: channelEnum,
+        ownerApproval: { type: 'string', description: 'Dosłowna odpowiedź właściciela, np. „usuń akapit, cofnij do poprawki”' },
+      },
+      required: ['publicationId', 'channel', 'ownerApproval'],
+    },
+    scope: 'draft',
+    run: async (db, owner, args, agent) => {
+      const input = z.object({ publicationId: uuid, channel: z.enum(channelIds), ownerApproval: z.string().trim().min(2).max(500) }).parse(args);
+      const p = await reopenChannel(db, owner, await publicationView(db, owner, input.publicationId), input.channel, { ownerApproval: input.ownerApproval, actor: `agent:${agent.name}`.slice(0, 120) });
+      return json({ id: p.id, title: p.title, channels: p.items.map((i) => ({ channel: i.channel, status: i.status })), note: 'Kanał jest roboczy. Zapisz poprawiony tekst (propose_copy), pokaż go właścicielowi i po jego akceptacji wywołaj accept_publication.' });
+    },
+  },
+  {
+    name: 'archive_publication',
+    description:
+      'Archiwizuje roboczą publikację (np. nieaktualny szkic lub duplikat). Tylko gdy wszystkie jej kanały są jeszcze robocze albo pominięte; zatwierdzonej i opublikowanej nie ruszaj, zapytaj właściciela. Niczego nie usuwa: właściciel przywróci ją w Studio (archiwum w list_publications ze status: archived).',
+    inputSchema: { type: 'object', properties: { publicationId: { type: 'string' } }, required: ['publicationId'] },
+    scope: 'draft',
+    run: async (db, owner, args) => {
+      const p = await archiveDraftPublication(db, owner, uuid.parse(args.publicationId));
+      return json({ id: p.id, title: p.title, status: p.status, channels: p.items.map((i) => ({ channel: i.channel, status: i.status })) });
     },
   },
   {
@@ -285,7 +318,7 @@ export const tools = [
   {
     name: 'update_graphic',
     description:
-      'Uzupełnia grafikę kanału publikacji: nagłówek (title), opis (body, krótki: render_graphics zgłosi, ile wierszy mieści układ), podtytuł (subtitle), zdjęcie (photoAssetId z list_photos, null usuwa), kompozycję (visualStyle), układ (designVariant: numer z pola layouts, ustawia też kompozycję) albo skrót rywala na tarczy (opponentShort, do 8 znaków, tylko zapowiedź i wynik meczu; Studio zgaduje go z nazwy rywala, gdy w bibliotece nie ma jego herbu — popraw, gdy właściciel poda właściwy). index = numer grafiki w zestawie (1 = okładka). Zwraca, co jeszcze trzeba poprawić. Zatwierdzenia robi accept_publication po akceptacji właściciela.',
+      'Uzupełnia grafikę kanału publikacji: nagłówek (title), opis (body, krótki: render_graphics zgłosi, ile wierszy mieści układ), podtytuł (subtitle), zdjęcie (photoAssetId z list_photos, null usuwa), kompozycję (visualStyle), układ (designVariant: numer z pola layouts, ustawia też kompozycję), skrót rywala na tarczy (opponentShort, do 8 znaków, tylko zapowiedź i wynik meczu; Studio zgaduje go z nazwy rywala, gdy w bibliotece nie ma jego herbu — popraw, gdy właściciel poda właściwy), numer zawodnika (number, 1–3 cyfry, pusty ciąg czyści; tylko grafika zawodnika albo kompozycja Koszulka) albo daty terminarza (schedule: lista {date ISO z przesunięciem strefy, opponent, round?}, zastępuje całą listę i układa ją wg daty; date: główny termin grafiki, domyślnie najwcześniejsza data z listy; tylko grafika Terminarz). index = numer grafiki w zestawie (1 = okładka). Zwraca, co jeszcze trzeba poprawić. Zatwierdzenia robi accept_publication po akceptacji właściciela.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -299,11 +332,56 @@ export const tools = [
         visualStyle: { type: 'string' },
         designVariant: { type: 'number', description: 'Numer układu rodziny (1–10) z pola layouts' },
         opponentShort: { type: 'string', description: 'Skrót rywala na tarczy, np. „PSP”' },
+        number: { type: 'string', description: 'Numer zawodnika (1–3 cyfry), np. „69”; pusty ciąg czyści' },
+        date: { type: 'string', description: 'Główny termin grafiki Terminarz, ISO 8601 z przesunięciem strefy' },
+        schedule: {
+          type: 'array',
+          description: 'Pozycje terminarza (zastępują całą listę)',
+          items: {
+            type: 'object',
+            properties: { date: { type: 'string', description: 'ISO 8601 z przesunięciem strefy, np. 2026-12-06T18:00:00+01:00' }, opponent: { type: 'string' }, round: { type: 'string' } },
+            required: ['date', 'opponent'],
+          },
+        },
       },
       required: ['publicationId', 'channel'],
     },
     scope: 'draft',
     run: async (db, owner, args) => json(await updateChannelGraphic(db, owner, { ...args, channel: z.enum(channelIds).parse(args?.channel) })),
+  },
+  {
+    name: 'upload_publication_image',
+    description:
+      'Wgrywa własny obraz (PNG, JPEG albo WebP, do 8 MB) w miejsce grafiki Studio w roboczym kanale publikacji: dla kanału website jest to okładka artykułu, dla FB i IG grafika posta. Podaj dokładnie jedno: url (publiczny https, bez adresów wewnętrznych) albo base64 (tylko małe pliki). Obraz musi mieć proporcje formatu kanału (post 4:5 = 1080×1350, relacja 9:16, poziomo 16:9, kwadrat) i co najmniej połowę jego szerokości. index = numer grafiki w zestawie (1 = okładka). Taki kanał nie wymaga renderu ani eksportu Studio: get_publication pokazuje customImage, a accept_publication zatwierdza go z obrazem. Obraz ma być taki, jaki właściciel zobaczy i zaakceptuje (zdjęcia osób tylko ze zgodą). clear: true przywraca grafikę Studio. Nowy obraz unieważnia wcześniejsze zatwierdzenie, więc działa tylko w kanale roboczym.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        publicationId: { type: 'string' },
+        channel: channelEnum,
+        index: { type: 'number', description: 'Numer grafiki w zestawie (1 = okładka)' },
+        url: { type: 'string', description: 'Publiczny adres https obrazu' },
+        base64: { type: 'string', description: 'Obraz zakodowany base64 (małe pliki)' },
+        name: { type: 'string', description: 'Nazwa pliku (opcjonalnie)' },
+        clear: { type: 'boolean', description: 'Usuń własny obraz i wróć do grafiki Studio' },
+      },
+      required: ['publicationId', 'channel'],
+    },
+    scope: 'draft',
+    run: async (db, owner, args, agent) => {
+      const input = customImageInput.parse({ ...args, channel: z.enum(channelIds).parse(args?.channel) });
+      const publication = await publicationView(db, owner, input.publicationId);
+      const item = publication.items.find((i) => i.channel === input.channel);
+      if (!item) fail(404, 'Publikacja nie ma tego kanału');
+      const buffer = input.clear ? null : input.url ? await fetchImage(input.url) : decodeBase64Image(input.base64);
+      const saved = await setCustomImage(db, owner, { publication, item, index: input.index, buffer, name: input.name, source: input.url ? 'url' : 'upload', actor: `agent:${agent.name}`.slice(0, 120) });
+      const after = agentView(await publicationView(db, owner, input.publicationId)).channels.find((c) => c.channel === input.channel);
+      return json({
+        saved,
+        channel: input.channel,
+        blockers: after.blockers,
+        note: input.clear ? 'Własny obraz usunięty; kanał wrócił do grafiki Studio.' : 'Własny obraz zapisany. Pokaż go właścicielowi (render_graphics) razem z tekstem; accept_publication zatwierdzi kanał bez renderu Studio.',
+      });
+    },
   },
   {
     name: 'accept_publication',

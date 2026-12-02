@@ -7,6 +7,8 @@ import { fail } from '../config.js';
 import { filePath, hash } from '../storage.js';
 import { hasErrors, lintCopy } from './brand-lint.js';
 import { publicationView } from './service.js';
+import { customImageFile } from './custom-images.js';
+import { exclusive } from './item-lock.js';
 
 export const websiteConfig = () => ({
   cmsUrl: process.env.STUDIO_CMS_URL || '',
@@ -96,6 +98,12 @@ async function lastSync(db, itemId) {
 }
 
 async function coverFile(db, owner, item) {
+  // The article's own cover image (uploaded instead of the Studio graphic) is used as is.
+  if (item.graphic?.custom) {
+    const image = await customImageFile(db, owner, item.graphic.exportJobId);
+    if (!image) fail(409, 'Własna okładka nie jest już dostępna. Wgraj ją ponownie.');
+    return { file: { storageKey: image.storageKey, sha256: image.sha256, mime: 'image/png' }, assets: [], custom: true };
+  }
   if (!item.graphic?.exportJobId) fail(422, 'Wygeneruj eksport grafiki — okładka artykułu pochodzi z eksportu.');
   const job = await db.studioJob.findFirst({ where: { id: item.graphic.exportJobId, ownerId: owner } });
   if (!job || new Date(job.result?.expiresAt || 0) <= new Date()) fail(409, 'Eksport grafiki wygasł. Wygeneruj go ponownie.');
@@ -121,19 +129,6 @@ function newsData(view, item, slug, coverId) {
   };
 }
 
-// One CMS operation per variant at a time: a double click must not create two articles.
-const locks = new Map();
-async function exclusive(key, fn) {
-  const previous = locks.get(key) || Promise.resolve();
-  const current = previous.catch(() => undefined).then(fn);
-  locks.set(key, current);
-  try {
-    return await current;
-  } finally {
-    if (locks.get(key) === current) locks.delete(key);
-  }
-}
-
 /** Creates or refreshes the CMS draft of the website variant. Never publishes. */
 export const syncWebsiteDraft = (db, owner, pubId, itemId) => exclusive(itemId, () => syncDraft(db, owner, pubId, itemId));
 async function syncDraft(db, owner, pubId, itemId) {
@@ -142,7 +137,7 @@ async function syncDraft(db, owner, pubId, itemId) {
   if (item.status === 'skipped') fail(409, 'Kanał strony jest pominięty');
   if (hasErrors(lintCopy('website', item.copy, view.facts))) fail(422, 'Popraw błędy w tekście artykułu przed zapisem do CMS');
   const previous = await lastSync(db, item.id);
-  const { file, assets } = await coverFile(db, owner, item);
+  const { file, assets, custom } = await coverFile(db, owner, item);
 
   let cover = previous && previous.coverSha === file.sha256 ? { id: previous.coverFileId, url: previous.coverUrl } : null;
   if (!cover) {
@@ -153,8 +148,8 @@ async function syncDraft(db, owner, pubId, itemId) {
     const [uploaded] = await cms('/api/upload', { method: 'POST', form });
     cover = { id: uploaded.id, url: uploaded.url };
   }
-  // The site shows a cover only with a published media record (alt, author, consent).
-  const record = { url: cover.url, media: cover.id, alt: (item.copy.coverAlt || item.copy.title).slice(0, 250), author: authorFor(assets), consentStatus: consentFor(assets) };
+  // The site shows a cover only with a published media record (alt, consent). A cover the owner uploaded himself has no author (owner's decision 2.12); needs the CMS where `author` is optional.
+  const record = { url: cover.url, media: cover.id, alt: (item.copy.coverAlt || item.copy.title).slice(0, 250), author: custom ? null : authorFor(assets), consentStatus: consentFor(assets) };
   const mediaRecordId =
     previous?.mediaRecordId && previous.coverUrl === cover.url
       ? (await cms(`/api/media-records/${previous.mediaRecordId}`, { method: 'PUT', query: { status: 'published' }, body: { data: record } })).data.documentId
@@ -270,14 +265,37 @@ async function publish(db, owner, pubId, itemId, expectedRevision, actor) {
     item = view.items.find((i) => i.id === itemId);
   }
   const { slug } = await lastSync(db, item.id);
+  // The variant may have been taken back to a draft (or changed) while the draft was syncing: look once more right before going live.
+  const current = await db.studioPublicationItem.findUnique({ where: { id: item.id }, select: { status: true, revision: true, approvedHash: true } });
+  if (!current || current.status !== 'approved') fail(409, 'Wariant przestał być zatwierdzony, więc nie został opublikowany.');
   await cms(`/api/news-posts/${item.externalId}`, { method: 'PUT', query: { status: 'published' }, body: { data: { publishedAtCustom: new Date().toISOString() } } });
   const revalidated = await revalidateSite();
   const url = `${websiteConfig().siteUrl}/aktualnosci/${slug}`;
-  await db.$transaction(async (tx) => {
+  const recorded = await db.$transaction(async (tx) => {
     // Approval stays valid: syncing the draft only stored the CMS ids, not a copy change.
-    await tx.studioPublicationItem.update({ where: { id: item.id }, data: { status: 'published', publishedAt: new Date(), externalUrl: url, error: null, revision: { increment: 1 } } });
+    // Only the variant as it was approved becomes published; a change made meanwhile is never overwritten.
+    const markPublished = (revision) =>
+      tx.studioPublicationItem.updateMany({
+        where: { id: item.id, status: 'approved', revision },
+        data: { status: 'published', publishedAt: new Date(), externalUrl: url, error: null, revision: { increment: 1 } },
+      });
+    let marked = await markPublished(current.revision);
+    if (!marked.count) {
+      // Only the revision moved (e.g. the date was changed, the approval stayed): the article that went live is the approved one.
+      const now = await tx.studioPublicationItem.findUnique({ where: { id: item.id }, select: { status: true, revision: true, approvedHash: true } });
+      if (now?.status === 'approved' && now.approvedHash === current.approvedHash) marked = await markPublished(now.revision);
+    }
+    if (!marked.count) return false;
     await tx.studioPublishEvent.create({ data: { itemId: item.id, action: 'published', actor, payload: { url, cms: true, documentId: item.externalId, revalidated } } });
+    return true;
   });
+  if (!recorded) {
+    // The Strapi REST API has no "unpublish", so the article cannot be withdrawn from here: say so, loudly, in the history and on the variant.
+    const message = `Wariant zmienił się w trakcie publikacji, a artykuł jest już opublikowany w CMS (${url}). Wycofaj go w panelu Strapi.`;
+    await db.studioPublishEvent.create({ data: { itemId: item.id, action: 'publish-conflict', actor, payload: { url, documentId: item.externalId, message } } });
+    await db.studioPublicationItem.update({ where: { id: item.id }, data: { error: message } });
+    fail(409, message);
+  }
   return publicationView(db, owner, pubId);
 }
 

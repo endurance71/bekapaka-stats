@@ -12,6 +12,7 @@ import { matchReport } from './match-report.js';
 import { currentSponsorFooter } from './sponsors.js';
 import { projectView, validation } from '../service.js';
 import { approveGraphics } from './graphics-approval.js';
+import { customImageFile, customImagesFor, safeFileName, withCustomImage } from './custom-images.js';
 import { channelIds, channels, copySchemas, factsSchema } from './channels.js';
 import { graphicFormats, itemGraphicKeys, playbook } from './playbooks.js';
 import { ownAcronym, setContent } from './match-graphics.js';
@@ -224,9 +225,12 @@ export async function publicationView(db, owner, id) {
   if (!p) fail(404, 'Publikacja nie istnieje');
   const cache = new Map();
   const items = [];
+  // Own images stand in for the exported graphic of their place in the set (see custom-images.js).
+  const customs = await customImagesFor(db, p.items.map((i) => i.id));
   for (const item of p.items.sort((a, b) => channelIds.indexOf(a.channel) - channelIds.indexOf(b.channel))) {
-    const graphic = await graphicState(db, owner, item, cache).catch(() => null);
-    const extras = await extraGraphics(db, owner, item, cache);
+    const custom = customs.get(item.id);
+    const graphic = withCustomImage(item, 1, await graphicState(db, owner, item, cache).catch(() => null), custom?.get(1));
+    const extras = (await extraGraphics(db, owner, item, cache)).map((g, i) => withCustomImage(item, i + 2, g, custom?.get(i + 2)));
     const issues = lintCopy(item.channel, item.copy, p.facts);
     const stale = item.status === 'approved' && item.approvedHash !== approvalHash(item, graphic, extras);
     // Website variant: state of the CMS draft (events are newest first).
@@ -441,7 +445,12 @@ async function bump(tx, owner, id, expectedRevision, data) {
   if (!updated.count) fail(409, 'Publikacja zmieniła się na innym urządzeniu albo jest zarchiwizowana. Odśwież widok.');
 }
 
-export async function updatePublication(db, owner, id, input) {
+/**
+ * `meta` is for changes made by an agent: `actor` writes a `rescheduled` event on every approved channel that moves, and
+ * `guardApproved` refuses (409) to bring an approved channel's date forward without the owner's verbatim `ownerApproval`.
+ * Both run inside the same transaction as the change.
+ */
+export async function updatePublication(db, owner, id, input, meta = {}) {
   const data = updateInput.parse(input);
   const current = await db.studioPublication.findFirst({ where: { id, ownerId: owner } });
   if (!current) fail(404, 'Publikacja nie istnieje');
@@ -455,6 +464,13 @@ export async function updatePublication(db, owner, id, input) {
     });
     // The calendar shows channels, so the publication date is the date of every channel not yet published.
     // A single channel can still be moved on its own afterwards.
+    if (target && (meta.actor || meta.guardApproved)) {
+      const approved = await tx.studioPublicationItem.findMany({ where: { publicationId: id, status: 'approved' }, select: { id: true, plannedAt: true } });
+      if (meta.guardApproved && !meta.ownerApproval && approved.some((i) => i.plannedAt && target < i.plannedAt))
+        fail(409, 'Część kanałów jest już zatwierdzona: przyspieszenie ich terminu wymaga ownerApproval (dosłowna odpowiedź właściciela).');
+      if (meta.actor)
+        for (const i of approved) await event(tx, i.id, 'rescheduled', meta.actor, { from: i.plannedAt?.toISOString() ?? null, to: target.toISOString(), ...(meta.ownerApproval ? { ownerApproval: meta.ownerApproval } : {}) });
+    }
     if (target)
       await tx.studioPublicationItem.updateMany({
         where: { publicationId: id, status: { notIn: ['published', 'skipped'] } },
@@ -483,9 +499,15 @@ export async function confirmFacts(db, owner, id, expectedRevision) {
   return publicationView(db, owner, id);
 }
 
-export async function archivePublication(db, owner, id, archived) {
-  const updated = await db.studioPublication.updateMany({ where: { id, ownerId: owner }, data: { status: archived ? 'archived' : 'draft', revision: { increment: 1 } } });
-  if (!updated.count) fail(404, 'Publikacja nie istnieje');
+/** `onlyDraftItems`: archive only while every channel is still a draft or skipped, checked in the same statement (an approval in between wins). */
+export async function archivePublication(db, owner, id, archived, { onlyDraftItems = false } = {}) {
+  const updated = await db.studioPublication.updateMany({
+    where: { id, ownerId: owner, ...(onlyDraftItems ? { items: { none: { status: { notIn: ['draft', 'skipped'] } } } } : {}) },
+    data: { status: archived ? 'archived' : 'draft', revision: { increment: 1 } },
+  });
+  if (updated.count) return;
+  if (onlyDraftItems && (await db.studioPublication.findFirst({ where: { id, ownerId: owner }, select: { id: true } }))) fail(409, 'Któryś kanał jest już zatwierdzony albo opublikowany — nie archiwizuję. Odśwież widok.');
+  fail(404, 'Publikacja nie istnieje');
 }
 
 async function findItem(db, owner, pubId, itemId) {
@@ -511,6 +533,8 @@ const itemInput = z
     plannedAt: z.string().datetime().nullable().optional(),
     format: z.string().max(20).optional(),
     status: z.enum(['draft', 'skipped']).optional(),
+    // Agent only: the owner's verbatim OK for bringing the date of an approved channel forward (kept in the history).
+    ownerApproval: z.string().trim().min(2).max(500).optional(),
   })
   .strict();
 
@@ -531,7 +555,10 @@ export async function updateItem(db, owner, pubId, itemId, input, actor = 'owner
       ...((changed || data.format || data.status === 'draft') && item.status === 'approved' ? { status: 'draft', approvedHash: null } : {}),
     });
     if (changed) await event(tx, item.id, 'copy', actor, { origin: data.copyOrigin || 'manual' });
-    if (data.status) await event(tx, item.id, data.status === 'skipped' ? 'skipped' : 'reopened', actor);
+    if (data.status) await event(tx, item.id, data.status === 'skipped' ? 'skipped' : 'reopened', actor, data.ownerApproval ? { ownerApproval: data.ownerApproval } : undefined);
+    // An approval stays when only the date moves; the history shows who moved it, from when to when.
+    if (data.plannedAt !== undefined && item.status === 'approved' && actor !== 'owner')
+      await event(tx, item.id, 'rescheduled', actor, { from: item.plannedAt?.toISOString() ?? null, to: data.plannedAt, ...(data.ownerApproval ? { ownerApproval: data.ownerApproval } : {}) });
   });
   return publicationView(db, owner, pubId);
 }
@@ -593,8 +620,10 @@ export async function approveItemGraphics(db, owner, pubId, itemId, input, wait,
   if (item.revision !== data.expectedRevision) fail(409, 'Wariant zmienił się na innym urządzeniu. Odśwież widok; Twoje zmiany pozostają w formularzu.');
   if (!factsConfirmed(view)) fail(422, 'Najpierw potwierdź fakty publikacji — grafiki pokazują te dane');
   if (!item.graphic) fail(422, 'Ten kanał nie ma grafiki');
-  const set = [item.graphic, ...item.extraGraphics];
-  if (set.some((g) => !g)) fail(409, 'Grafika zestawu nie jest już dostępna. Uzupełnij zestaw w Studio.');
+  const fullSet = [item.graphic, ...item.extraGraphics];
+  if (fullSet.some((g) => !g)) fail(409, 'Grafika zestawu nie jest już dostępna. Uzupełnij zestaw w Studio.');
+  // A place with the owner's or agent's own image has nothing to render, approve or export in Studio.
+  const set = fullSet.filter((g) => !g.custom);
   const active = view.items.filter((i) => ['draft', 'approved'].includes(i.status));
   const formatsFor = (g) => [
     ...new Set(
@@ -604,15 +633,18 @@ export async function approveItemGraphics(db, owner, pubId, itemId, input, wait,
         .filter((f) => f === item.format || g.formats.includes(f)),
     ),
   ];
-  const result = await approveGraphics(
-    db,
-    owner,
-    set.map((g) => ({ projectId: g.projectId, formats: formatsFor(g) })),
-    { render: true, adjustFormats: true, wait },
-  );
-  await event(db, item.id, 'graphics-approved', actor, {
-    graphics: result.approved.map(({ projectId, revision, previews }) => ({ projectId, revision, formats: previews.map((p) => p.format) })),
-  });
+  const result = set.length
+    ? await approveGraphics(
+        db,
+        owner,
+        set.map((g) => ({ projectId: g.projectId, formats: formatsFor(g) })),
+        { render: true, adjustFormats: true, wait },
+      )
+    : { approved: [], graphics: [] };
+  if (set.length)
+    await event(db, item.id, 'graphics-approved', actor, {
+      graphics: result.approved.map(({ projectId, revision, previews }) => ({ projectId, revision, formats: previews.map((p) => p.format) })),
+    });
   let publication = await publicationView(db, owner, pubId);
   const current = publication.items.find((i) => i.id === itemId);
   const repeated = (current.variety?.warnings.length ?? 0) > 0;
@@ -689,6 +721,16 @@ export async function publicationPackage(db, owner, pubId) {
     for (const [name, text] of Object.entries(channelTexts(item, item.graphic))) contents[`${folder}/${name}`] = strToU8(text);
     const set = [item.graphic, ...item.extraGraphics].filter(Boolean);
     for (const [index, graphic] of set.entries()) {
+      if (graphic.custom) {
+        const image = await customImageFile(db, owner, graphic.exportJobId);
+        if (!image) fail(409, `Własny obraz „${graphic.name}” nie jest już dostępny. Wgraj go ponownie.`);
+        const prefix = set.length > 1 ? `${String(index + 1).padStart(2, '0')}-` : '';
+        const bytes = await fs.readFile(image.path);
+        total += bytes.length;
+        if (total > 128 * 1024 * 1024) fail(413, 'Paczka przekracza 128 MB');
+        contents[`${folder}/${prefix}${safeFileName(image.name)}`] = new Uint8Array(bytes);
+        continue;
+      }
       const job = await db.studioJob.findUnique({ where: { id: graphic.exportJobId } });
       if (!job || new Date(job.result?.expiresAt || 0) <= new Date()) fail(409, `Eksport grafiki „${graphic.name}” wygasł. Wygeneruj go ponownie.`);
       // A set keeps its order in the file names (01-…, 02-…): the cover goes first in the carousel or album.
