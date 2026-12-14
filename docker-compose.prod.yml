@@ -1,6 +1,6 @@
 services:
   bkpk-db:
-    image: postgres:15-alpine
+    image: postgres:19-alpine
     container_name: bkpk-db-prod
     restart: always
     environment:
@@ -8,7 +8,9 @@ services:
       POSTGRES_PASSWORD: ${DB_PASSWORD}
       POSTGRES_DB: bekapaka_stats
     volumes:
-      - ./data/pgdata:/var/lib/postgresql/data
+      # PostgreSQL 18+ keeps its data in /var/lib/postgresql/<major>/docker: mount the parent directory.
+      # ./data/pgdata (PostgreSQL 15) stays on the host for a rollback.
+      - ./data/pgdata19:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U bekapaka -d bekapaka_stats"]
       interval: 30s
