@@ -3,7 +3,7 @@
 import { z } from 'zod';
 import { fail } from '../config.js';
 import { projectView, updateProject } from '../service.js';
-import { archivePublication, publicationView, updateItem, updatePublication } from '../publications/service.js';
+import { archivePublication, markPublished, publicationView, updateItem, updatePublication } from '../publications/service.js';
 import { exclusive } from '../publications/item-lock.js';
 
 /**
@@ -32,6 +32,41 @@ export async function reopenChannel(db, owner, publication, channel, { ownerAppr
   if (item.status !== 'approved') fail(409, `Kanał ma status „${item.status}” — cofnąć do roboczego można tylko kanał zatwierdzony`);
   // Not while the same variant is being published (see item-lock.js); updateItem still checks status and revision.
   return exclusive(item.id, () => updateItem(db, owner, publication.id, item.id, { expectedRevision: item.revision, status: 'draft', ownerApproval: ownerApproval.trim() }, actor));
+}
+
+// Channels the owner publishes by hand (Business Suite, phone) and the hosts their post links may point to. The website
+// article is published by Studio itself, so it is never marked by hand.
+const MANUAL_CHANNELS = {
+  facebook: ['facebook.com', 'fb.com', 'fb.watch'],
+  instagram_feed: ['instagram.com', 'instagr.am'],
+  instagram_story: ['instagram.com', 'instagr.am'],
+};
+
+/**
+ * Records that the owner published an approved channel by hand: status „published” with the link and the real time, so the
+ * publication stops hanging as „approved” (and cannot be published twice). Publishes nothing and approves nothing; a draft
+ * channel stays a draft (accept_publication needs the owner's OK first). A story has no permanent link, so `url` may be
+ * empty only there. `publishedAt` is when the post went out (not in the future); the history keeps the agent as actor.
+ */
+export async function markChannelPublished(db, owner, publication, channel, { url = '', publishedAt, actor = 'agent' } = {}) {
+  const hosts = MANUAL_CHANNELS[channel];
+  if (!hosts) fail(422, `Kanał „${channel}” nie jest oznaczany ręcznie (artykuł na stronie Studio publikuje samo)`);
+  const item = publication.items.find((i) => i.channel === channel);
+  if (!item) fail(404, 'Ta publikacja nie ma takiego kanału');
+  if (item.status === 'published') fail(409, `Kanał jest już oznaczony jako opublikowany${item.externalUrl ? ` (${item.externalUrl})` : ''}`);
+  if (item.status !== 'approved') fail(409, `Kanał ma status „${item.status}” — oznaczyć jako opublikowany można tylko kanał zatwierdzony (najpierw akceptacja właściciela: accept_publication)`);
+  const link = url.trim();
+  if (link) {
+    let parsed;
+    try {
+      parsed = new URL(link);
+    } catch {
+      fail(422, 'Link do posta jest nieprawidłowy');
+    }
+    if (parsed.protocol !== 'https:' || !hosts.some((h) => parsed.hostname === h || parsed.hostname.endsWith(`.${h}`))) fail(422, `Link musi być adresem https z ${hosts.join(' / ')}`);
+  } else if (channel !== 'instagram_story') fail(422, 'Podaj link do opublikowanego posta (url). Bez linku można oznaczyć tylko relację Instagrama.');
+  // Not while the same variant is being published or reopened (see item-lock.js); markPublished still checks status and revision.
+  return exclusive(item.id, () => markPublished(db, owner, publication.id, item.id, { expectedRevision: item.revision, url: link, ...(publishedAt ? { publishedAt } : {}) }, { actor }));
 }
 
 /** Archives a publication whose channels are all still drafts (or skipped); the check is part of the update. The owner can restore it in Studio. */

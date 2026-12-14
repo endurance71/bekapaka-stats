@@ -13,6 +13,7 @@ export const SERVER_INSTRUCTIONS = [
   'Publikacja: najpierw sam usuń blokady (update_graphic: nagłówek, zdjęcie z list_photos, kompozycja, skrót rywala na tarczy, numer zawodnika, daty terminarza; propose_copy: tekst; zmiana godziny, miejsca albo notatek: update_facts, bez nowego szkicu; własny obraz z pliku: request_image_upload; zbędny szkic: archive_publication), potem render_graphics dla każdego kanału.',
   'Wyślij właścicielowi JEDNĄ wiadomość z całością: fakty i wszystkie wątpliwości (czego nie ma w danych, co zgadujesz), grafiki i teksty każdego kanału, termin. Nie rozbijaj tego na kroki do wykonania przez niego.',
   'Gdy odpowie wprost „akceptuję” (albo „OK”), accept_publication z jego dosłowną odpowiedzią robi resztę: fakty, grafiki, kanały, eksport, artykuł na stronie (sam wychodzi o zaplanowanej godzinie) i finalne PNG do Facebooka i Instagrama (wymaga uprawnienia graphics). Bez jego akceptacji nie zatwierdzaj i nie publikuj.',
+  'Gdy właściciel opublikował kanał ręcznie (Business Suite, telefon) i poda link, mark_channel_published zapisuje to w Studio (facebook, instagram_feed z linkiem; relacja bez linku), żeby publikacja nie wisiała jako zatwierdzona i nie wyszła drugi raz.',
 ].join('\n');
 
 const step = (operation, args) => `Wykonaj zadanie ${operation}${args ? ` z argumentami ${args}` : ''}: prepare_ai_task → napisz wynik wg system i outputSchema → submit_ai_task_result.`;
