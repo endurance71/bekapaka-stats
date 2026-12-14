@@ -53,8 +53,9 @@ describe('content system document', () => {
 describe('agent access', () => {
   it('keeps approval and publishing behind the opt-in graphics scope (the owner says „akceptuję”), never settings or tokens', () => {
     const names = tools.map((t) => t.name);
-    expect(names).toEqual(['list_playbooks', 'get_prompts', 'list_publications', 'get_publication', 'grid_preview', 'schematic_copy', 'create_publication', 'propose_copy', 'schedule_publication', 'reopen_channel', 'update_facts', 'request_image_upload', 'archive_publication', 'render_graphics', 'approve_graphics', 'list_photos', 'update_graphic', 'upload_publication_image', 'accept_publication', 'list_seasons', 'list_panel_analyses', 'get_panel_analysis', 'list_ai_tasks', 'prepare_ai_task', 'submit_ai_task_result']);
-    expect(names.some((n) => /publish|confirm|settings|package|token/.test(n))).toBe(false);
+    expect(names).toEqual(['list_playbooks', 'get_prompts', 'list_publications', 'get_publication', 'grid_preview', 'schematic_copy', 'create_publication', 'propose_copy', 'schedule_publication', 'reopen_channel', 'update_facts', 'request_image_upload', 'archive_publication', 'render_graphics', 'approve_graphics', 'list_photos', 'update_graphic', 'upload_publication_image', 'accept_publication', 'mark_channel_published', 'list_seasons', 'list_panel_analyses', 'get_panel_analysis', 'list_ai_tasks', 'prepare_ai_task', 'submit_ai_task_result']);
+    // mark_channel_published only records a post the owner published by hand; nothing in Studio publishes through it.
+    expect(names.filter((n) => /publish|confirm|settings|package|token/.test(n))).toEqual(['mark_channel_published']);
     expect(tools.filter((t) => t.scope === 'graphics').map((t) => t.name)).toEqual(['approve_graphics', 'accept_publication']);
     expect(tools.every((t) => ['read', 'draft', 'graphics'].includes(t.scope))).toBe(true);
     // Both acting tools need the owner's verbatim answer.

@@ -19,7 +19,7 @@ import { fail } from '../config.js';
 import { logGeneration } from '../../ai-engine/log.js';
 import { approveChannelGraphics, renderChannelPreviews, resolveSignedLink } from './graphics.js';
 import { acceptPublication, listPhotos, updateChannelGraphic } from './accept.js';
-import { archiveDraftPublication, reopenChannel, rescheduleChannel, updatePublicationFacts } from './changes.js';
+import { archiveDraftPublication, markChannelPublished, reopenChannel, rescheduleChannel, updatePublicationFacts } from './changes.js';
 import { signedUploadUrl, uploadRoutes } from './uploads.js';
 import { customImageInput, decodeBase64Image, fetchImage, MAX_IMAGE_BYTES, setCustomImage } from '../publications/custom-images.js';
 
@@ -466,6 +466,38 @@ export const tools = [
     run: async (db, owner, args, agent) => {
       const input = z.object({ publicationId: uuid, ownerApproval: z.string().trim().min(2).max(500), acceptRepetition: z.boolean().default(false) }).parse(args);
       return json(await acceptPublication(db, owner, agent, input));
+    },
+  },
+  {
+    name: 'mark_channel_published',
+    description:
+      'Zapisuje, że właściciel opublikował zatwierdzony kanał ręcznie (Business Suite, telefon): ustawia status „opublikowany” z linkiem i godziną, żeby publikacja nie wisiała jako zatwierdzona i nikt nie wrzucił posta drugi raz. Niczego nie publikuje i nie zatwierdza; kanał roboczy najpierw musi przejść accept_publication po akceptacji właściciela. Kanały: facebook, instagram_feed (url obowiązkowy: https z facebook.com / instagram.com) i instagram_story (relacja nie ma stałego linku: url może być pusty). publishedAt = kiedy post naprawdę wyszedł (ISO 8601 z przesunięciem strefy, nie z przyszłości); bez niego zapisuje się chwila wywołania. Artykułu na stronie nie oznaczysz: Studio publikuje go samo. Kanału już opublikowanego nie nadpisze.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        publicationId: { type: 'string' },
+        channel: channelEnum,
+        url: { type: 'string', description: 'Link do opublikowanego posta; pusty tylko dla instagram_story' },
+        publishedAt: { type: 'string', description: 'Kiedy post wyszedł, np. 2026-12-14T09:55:00+01:00' },
+      },
+      required: ['publicationId', 'channel'],
+    },
+    scope: 'draft',
+    run: async (db, owner, args, agent) => {
+      const input = z
+        .object({ publicationId: uuid, channel: z.enum(channelIds), url: z.string().trim().max(500).default(''), publishedAt: z.string().datetime({ offset: true }).optional() })
+        .parse(args);
+      const p = await markChannelPublished(db, owner, await publicationView(db, owner, input.publicationId), input.channel, {
+        url: input.url,
+        publishedAt: input.publishedAt,
+        actor: `agent:${agent.name}`.slice(0, 120),
+      });
+      return json({
+        id: p.id,
+        title: p.title,
+        channels: p.items.map((i) => ({ channel: i.channel, status: i.status, url: i.externalUrl ?? null, publishedAt: i.publishedAt ?? null })),
+        note: 'Kanał oznaczony jako opublikowany. Pozostałe kanały oznacz osobno, gdy właściciel je opublikuje.',
+      });
     },
   },
   {

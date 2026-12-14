@@ -660,15 +660,26 @@ export async function approveItemGraphics(db, owner, pubId, itemId, input, wait,
   };
 }
 
-export async function markPublished(db, owner, pubId, itemId, input) {
-  const data = z.object({ expectedRevision: z.number().int().min(1), url: z.string().trim().url().max(500).or(z.literal('')).default('') }).strict().parse(input);
+// `publishedAt` (optional) is when the post really went out; without it the moment of recording is used. `actor` is the
+// owner in Studio, or the agent that records a post the owner published by hand (agent/changes.js markChannelPublished).
+export async function markPublished(db, owner, pubId, itemId, input, { actor = 'owner' } = {}) {
+  const data = z
+    .object({
+      expectedRevision: z.number().int().min(1),
+      url: z.string().trim().url().max(500).or(z.literal('')).default(''),
+      publishedAt: z.string().datetime({ offset: true }).optional(),
+    })
+    .strict()
+    .parse(input);
+  const publishedAt = data.publishedAt ? new Date(data.publishedAt) : new Date();
+  if (publishedAt.getTime() > Date.now() + 5 * 60 * 1000) fail(422, 'Zapisz publikację, gdy już się ukaże');
   const view = await publicationView(db, owner, pubId);
   const item = view.items.find((i) => i.id === itemId);
   if (!item) fail(404, 'Wariant publikacji nie istnieje');
   if (item.status !== 'approved' || item.stale) fail(422, 'Opublikować można tylko aktualnie zatwierdzony wariant');
   await db.$transaction(async (tx) => {
-    await bumpItem(tx, item, data.expectedRevision, { status: 'published', publishedAt: new Date(), externalUrl: data.url || null });
-    await event(tx, item.id, 'published', 'owner', { url: data.url || null, manual: true, signature: item.graphic?.signature ?? null });
+    await bumpItem(tx, item, data.expectedRevision, { status: 'published', publishedAt, externalUrl: data.url || null });
+    await event(tx, item.id, 'published', actor, { url: data.url || null, manual: true, signature: item.graphic?.signature ?? null });
   });
   return publicationView(db, owner, pubId);
 }
