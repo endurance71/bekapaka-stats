@@ -19,7 +19,7 @@ import { fail } from '../config.js';
 import { logGeneration } from '../../ai-engine/log.js';
 import { approveChannelGraphics, renderChannelPreviews, resolveSignedLink } from './graphics.js';
 import { acceptPublication, listPhotos, updateChannelGraphic } from './accept.js';
-import { archiveDraftPublication, markChannelPublished, reopenChannel, rescheduleChannel, updatePublicationFacts } from './changes.js';
+import { archiveDraftPublication, recordChannelLink, reopenChannel, rescheduleChannel, updatePublicationFacts } from './changes.js';
 import { signedUploadUrl, uploadRoutes } from './uploads.js';
 import { customImageInput, decodeBase64Image, fetchImage, MAX_IMAGE_BYTES, setCustomImage } from '../publications/custom-images.js';
 
@@ -469,7 +469,7 @@ export const tools = [
     },
   },
   {
-    name: 'mark_channel_published',
+    name: 'record_channel_link',
     description:
       'Zapisuje, że właściciel opublikował zatwierdzony kanał ręcznie (Business Suite, telefon): ustawia status „opublikowany” z linkiem i godziną, żeby publikacja nie wisiała jako zatwierdzona i nikt nie wrzucił posta drugi raz. Niczego nie publikuje i nie zatwierdza; kanał roboczy najpierw musi przejść accept_publication po akceptacji właściciela. Kanały: facebook, instagram_feed (url obowiązkowy: https z facebook.com / instagram.com) i instagram_story (relacja nie ma stałego linku: url może być pusty). publishedAt = kiedy post naprawdę wyszedł (ISO 8601 z przesunięciem strefy, nie z przyszłości); bez niego zapisuje się chwila wywołania. Artykułu na stronie nie oznaczysz: Studio publikuje go samo. Kanału już opublikowanego nie nadpisze.',
     inputSchema: {
@@ -487,7 +487,7 @@ export const tools = [
       const input = z
         .object({ publicationId: uuid, channel: z.enum(channelIds), url: z.string().trim().max(500).default(''), publishedAt: z.string().datetime({ offset: true }).optional() })
         .parse(args);
-      const p = await markChannelPublished(db, owner, await publicationView(db, owner, input.publicationId), input.channel, {
+      const p = await recordChannelLink(db, owner, await publicationView(db, owner, input.publicationId), input.channel, {
         url: input.url,
         publishedAt: input.publishedAt,
         actor: `agent:${agent.name}`.slice(0, 120),

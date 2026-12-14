@@ -661,7 +661,7 @@ export async function approveItemGraphics(db, owner, pubId, itemId, input, wait,
 }
 
 // `publishedAt` (optional) is when the post really went out; without it the moment of recording is used. `actor` is the
-// owner in Studio, or the agent that records a post the owner published by hand (agent/changes.js markChannelPublished).
+// owner in Studio, or the agent that records a post the owner published by hand (agent/changes.js recordChannelLink).
 export async function markPublished(db, owner, pubId, itemId, input, { actor = 'owner' } = {}) {
   const data = z
     .object({

@@ -48,7 +48,7 @@ const MANUAL_CHANNELS = {
  * channel stays a draft (accept_publication needs the owner's OK first). A story has no permanent link, so `url` may be
  * empty only there. `publishedAt` is when the post went out (not in the future); the history keeps the agent as actor.
  */
-export async function markChannelPublished(db, owner, publication, channel, { url = '', publishedAt, actor = 'agent' } = {}) {
+export async function recordChannelLink(db, owner, publication, channel, { url = '', publishedAt, actor = 'agent' } = {}) {
   const hosts = MANUAL_CHANNELS[channel];
   if (!hosts) fail(422, `Kanał „${channel}” nie jest oznaczany ręcznie (artykuł na stronie Studio publikuje samo)`);
   const item = publication.items.find((i) => i.channel === channel);

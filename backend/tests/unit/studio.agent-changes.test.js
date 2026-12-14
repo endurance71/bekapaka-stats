@@ -29,7 +29,7 @@ vi.mock('../../studio/service.js', () => ({
   }),
 }));
 
-const { rescheduleChannel, archiveDraftPublication, reopenChannel, updatePublicationFacts, markChannelPublished } = await import('../../studio/agent/changes.js');
+const { rescheduleChannel, archiveDraftPublication, reopenChannel, updatePublicationFacts, recordChannelLink } = await import('../../studio/agent/changes.js');
 const { updateItem, archivePublication, markPublished } = await import('../../studio/publications/service.js');
 
 const item = (channel, status, extra = {}) => ({ id: `i-${channel}`, channel, status, revision: 4, plannedAt: '2026-12-05T10:00:00.000Z', ...extra });
@@ -184,7 +184,7 @@ describe('updatePublicationFacts', () => {
   });
 });
 
-describe('markChannelPublished', () => {
+describe('recordChannelLink', () => {
   const FB = 'https://www.facebook.com/bekapaka/posts/pfbid02abc';
   const IG = 'https://www.instagram.com/p/Dg7E6QDDalL/';
   const AT = '2026-12-14T09:55:00+01:00';
@@ -195,34 +195,34 @@ describe('markChannelPublished', () => {
 
   it('marks an approved Facebook channel with the link and the real time, the agent being the actor', async () => {
     const p = publication('draft', [item('facebook', 'approved')]);
-    await markChannelPublished({}, 'owner', p, 'facebook', { url: FB, publishedAt: AT, actor: 'agent:Studio' });
+    await recordChannelLink({}, 'owner', p, 'facebook', { url: FB, publishedAt: AT, actor: 'agent:Studio' });
     expect(state.published).toEqual({ itemId: 'i-facebook', input: { expectedRevision: 4, url: FB, publishedAt: AT }, opts: { actor: 'agent:Studio' } });
   });
 
   it('accepts an Instagram post link on instagram_feed and a story without any link', async () => {
     const p = publication('draft', [item('instagram_feed', 'approved'), item('instagram_story', 'approved')]);
-    await markChannelPublished({}, 'owner', p, 'instagram_feed', { url: IG });
+    await recordChannelLink({}, 'owner', p, 'instagram_feed', { url: IG });
     expect(state.published.input).toEqual({ expectedRevision: 4, url: IG });
-    await markChannelPublished({}, 'owner', p, 'instagram_story', { publishedAt: AT });
+    await recordChannelLink({}, 'owner', p, 'instagram_story', { publishedAt: AT });
     expect(state.published.input).toEqual({ expectedRevision: 4, url: '', publishedAt: AT });
   });
 
   it('needs a link for Facebook and the Instagram post, from the right host over https', async () => {
     const p = publication('draft', [item('facebook', 'approved'), item('instagram_feed', 'approved')]);
-    await expect(markChannelPublished({}, 'owner', p, 'facebook', {})).rejects.toMatchObject({ status: 422, message: expect.stringContaining('url') });
-    await expect(markChannelPublished({}, 'owner', p, 'facebook', { url: IG })).rejects.toMatchObject({ status: 422 });
-    await expect(markChannelPublished({}, 'owner', p, 'facebook', { url: 'http://www.facebook.com/x' })).rejects.toMatchObject({ status: 422 });
-    await expect(markChannelPublished({}, 'owner', p, 'facebook', { url: 'https://evilfacebook.com/x' })).rejects.toMatchObject({ status: 422 });
-    await expect(markChannelPublished({}, 'owner', p, 'instagram_feed', { url: 'nie-link' })).rejects.toMatchObject({ status: 422 });
+    await expect(recordChannelLink({}, 'owner', p, 'facebook', {})).rejects.toMatchObject({ status: 422, message: expect.stringContaining('url') });
+    await expect(recordChannelLink({}, 'owner', p, 'facebook', { url: IG })).rejects.toMatchObject({ status: 422 });
+    await expect(recordChannelLink({}, 'owner', p, 'facebook', { url: 'http://www.facebook.com/x' })).rejects.toMatchObject({ status: 422 });
+    await expect(recordChannelLink({}, 'owner', p, 'facebook', { url: 'https://evilfacebook.com/x' })).rejects.toMatchObject({ status: 422 });
+    await expect(recordChannelLink({}, 'owner', p, 'instagram_feed', { url: 'nie-link' })).rejects.toMatchObject({ status: 422 });
     expect(markPublished).not.toHaveBeenCalled();
   });
 
   it('refuses a draft, an already published channel and the website article, and changes nothing', async () => {
     const p = publication('draft', [item('facebook', 'draft'), item('instagram_feed', 'published', { externalUrl: IG }), item('website', 'approved')]);
-    await expect(markChannelPublished({}, 'owner', p, 'facebook', { url: FB })).rejects.toMatchObject({ status: 409, message: expect.stringContaining('accept_publication') });
-    await expect(markChannelPublished({}, 'owner', p, 'instagram_feed', { url: IG })).rejects.toMatchObject({ status: 409, message: expect.stringContaining(IG) });
-    await expect(markChannelPublished({}, 'owner', p, 'website', { url: 'https://bekapaka.pl/x' })).rejects.toMatchObject({ status: 422 });
-    await expect(markChannelPublished({}, 'owner', p, 'instagram_story', {})).rejects.toMatchObject({ status: 404 });
+    await expect(recordChannelLink({}, 'owner', p, 'facebook', { url: FB })).rejects.toMatchObject({ status: 409, message: expect.stringContaining('accept_publication') });
+    await expect(recordChannelLink({}, 'owner', p, 'instagram_feed', { url: IG })).rejects.toMatchObject({ status: 409, message: expect.stringContaining(IG) });
+    await expect(recordChannelLink({}, 'owner', p, 'website', { url: 'https://bekapaka.pl/x' })).rejects.toMatchObject({ status: 422 });
+    await expect(recordChannelLink({}, 'owner', p, 'instagram_story', {})).rejects.toMatchObject({ status: 404 });
     expect(markPublished).not.toHaveBeenCalled();
   });
 });
