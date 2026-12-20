@@ -49,7 +49,8 @@ describe('protocol corrections (+/-, fouls drawn)', () => {
   // [mecz, punkty BeKaPaKa, punkty rywala, faule popełnione rywala, faule popełnione BeKaPaKa]
   it.each([
     ['4124', 86, 20, 17, 12], // BeKaPaKa – Kosz-All-In
-    ['4144', 56, 54, 19, 14] // GMVT TEAM – BeKaPaKa
+    ['4144', 56, 54, 19, 14], // GMVT TEAM – BeKaPaKa
+    ['4203', 52, 62, 12, 22] // BrdCrew – BeKaPaKa (faule: 12 rywala, 22 zawodników BeKaPaKa + 1 zespołu)
   ])('ships a consistent correction for match %s (Σ +/- = 5 × margin, fouls drawn = opponent fouls)', (id, ours, theirs, oppFouls, ourFouls) => {
     const c = correctionFor('season_2026-2027', id, loadProtocolCorrections());
     const sum = (team, field) => Object.values(team.players).reduce((s, p) => s + p[field], 0);

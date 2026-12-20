@@ -77,5 +77,42 @@
         }
       }
     ]
+  },
+  {
+    "seasonId": "season_2026-2027",
+    "kalkMatchId": "4203",
+    "match": "BrdCrew – BeKaPaKa Bobolice 62:52 (2026-12-20)",
+    "source": "Oficjalny protokół meczowy — zdjęcie wydruku (atom Webska Basket Liga, Dywizja II, mecz nr 4203, 20.12.2026 13:20, ZOS-KOSiR Koszalin), odczytane z powiększeń cyfra po cyfrze. #16 Przemysław Klimek (BeKaPaKa) i #32 Hubert Wojciechowski (BrdCrew) nie grali. Przed scaleniem porównać numery, punkty i faule popełnione z box score KALK po pierwszej synchronizacji.",
+    "checks": "Σ +/- BeKaPaKa = −50 = 5 × (−10), rywal +50; Σ fauli wymuszonych 12 / 22 = faule popełnione rywala (12) / nasze zawodników (22; protokół liczy jeszcze 1 faul zespołu/trenera, razem 23). Dodatkowo zgodne w protokole: sumy kolumn obu drużyn, minuty 200:00 na drużynę, punkty z rzutów 62 i 52.",
+    "teams": [
+      {
+        "bekapaka": true,
+        "players": {
+          "1": { "name": "Dawid Olearczyk", "plusMinus": -3, "pfDrawn": 1 },
+          "2": { "name": "Jędrzej Bortnik", "plusMinus": -11, "pfDrawn": 0 },
+          "3": { "name": "Paweł Samusionek", "plusMinus": -4, "pfDrawn": 1 },
+          "10": { "name": "Marcin Trawiński", "plusMinus": -13, "pfDrawn": 1 },
+          "12": { "name": "Tomasz Kaszubowski", "plusMinus": 3, "pfDrawn": 0 },
+          "15": { "name": "Jakub Gołębiowski", "plusMinus": -2, "pfDrawn": 0 },
+          "23": { "name": "Emil Kłos", "plusMinus": -10, "pfDrawn": 1 },
+          "24": { "name": "Damian Motyliński", "plusMinus": -1, "pfDrawn": 4 },
+          "27": { "name": "Alan Niwiński", "plusMinus": -6, "pfDrawn": 1 },
+          "29": { "name": "Maciej Tymiński", "plusMinus": -2, "pfDrawn": 1 },
+          "69": { "name": "Filip Karpiński", "plusMinus": -1, "pfDrawn": 2 }
+        }
+      },
+      {
+        "bekapaka": false,
+        "players": {
+          "2": { "name": "Kacper Skrzycki", "plusMinus": 10, "pfDrawn": 5 },
+          "3": { "name": "Wojciech Marczyk", "plusMinus": 2, "pfDrawn": 1 },
+          "7": { "name": "Szymon Medziński", "plusMinus": 10, "pfDrawn": 11 },
+          "9": { "name": "Dawid Wenta", "plusMinus": 20, "pfDrawn": 1 },
+          "13": { "name": "Jakub Wojciechowski", "plusMinus": -6, "pfDrawn": 1 },
+          "17": { "name": "Kacper Kurłowicz", "plusMinus": 13, "pfDrawn": 1 },
+          "18": { "name": "Jakub Wojciechowski", "plusMinus": 1, "pfDrawn": 2 }
+        }
+      }
+    ]
   }
 ]
