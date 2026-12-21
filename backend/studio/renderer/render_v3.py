@@ -1,5 +1,6 @@
 """Brandbook compositions, JSON data only. Feed geometry follows rdzen-v6/stroj-b.
-Native Story/square/landscape coordinates are explicit adaptations requiring review.
+Square/landscape coordinates are explicit adaptations requiring review; a story shows the feed composition
+inside the Instagram safe band (story_frame).
 References and their hashes live in references/; version 2 stays immutable.
 """
 import math, re
@@ -499,7 +500,9 @@ def compose(p,part,index):
     surface=getattr(layout,'surface','paper' if getattr(layout,'paper',False) else None)
     if surface=='paper':p.paper=True;p.ink=C['black']
     elif surface=='dark':p.paper=False;p.ink=C['white']
-    foundation(p);p.layer('30-tresc')
+    foundation(p)
+    frame=story_frame(p) if p.format_name=='story' else None
+    p.layer('30-tresc')
     if layout:layout(p,part) if getattr(layout,'wants_part',False) else layout(p)
     elif p.family=='announcement':announcement(p)
     elif p.family=='result':result(p)
@@ -511,3 +514,41 @@ def compose(p,part,index):
     elif p.family=='schedule' and p.variant=='schedule':schedule(p,part or [])
     else:extension(p,part)
     foot(p)
+    if frame:frame()
+
+# Instagram/Facebook story: the account bar covers the top ~14% and the reply bar and swipe UI the bottom ~20%.
+# Text, marks, stripes and the wordmark stay between STORY_SAFE; material and full-frame photos still bleed.
+# The story shows the feed composition (its own information area 72-1278) moved down by STORY_SHIFT: the feed's
+# content height fits the safe band, so nothing is scaled and every type keeps its minimum size.
+STORY_SAFE=(270,1540); STORY_SHIFT=210; FEED_H=1350
+
+def story_frame(p):
+    """Switch the poster to feed geometry for the content layers; the returned call moves them into the story band."""
+    start=len(p.root);H=p.h
+    p.format_name='feed';p.story=False;p.h=FEED_H;p.top=84;p.bottom=FEED_H-80;p.safe=(72,FEED_H-72)
+    p.bleed=(-STORY_SHIFT,H)
+    def leave():
+        for g in list(p.root)[start:]:
+            g.set('transform',f'translate(0,{STORY_SHIFT})')
+            for r in shapes(g,'rect'):
+                # A shade over the whole feed canvas covers the whole story canvas (gradients pad beyond their ends).
+                x,y,w,h=(float(r.get(k,0)) for k in ('x','y','width','height'))
+                if x<=0 and y<=0 and x+w>=p.w and y+h>=FEED_H:r.set('y',str(-STORY_SHIFT));r.set('height',str(H))
+        # QA geometry (text, protection zones, mark pair, containers) is reported in story coordinates.
+        moved={}
+        def move(b):
+            if id(b) not in moved:moved[id(b)]=type(b)((b[0],b[1]+STORY_SHIFT,b[2],b[3]+STORY_SHIFT))
+            return moved[id(b)]
+        for it in p.boxes:it['bounds']=move(it['bounds'])
+        p.protected=[move(b) for b in p.protected]
+        if hasattr(p,'marks'):p.marks=[(n,move(b)) for n,b in p.marks]
+        if hasattr(p,'pads'):p.pads=[(n,move(c),move(b),axes) for n,c,b,axes in p.pads]
+        p.format_name='story';p.story=True;p.h=H;p.top,p.bottom=STORY_SAFE;p.safe=STORY_SAFE;p.bleed=None
+    return leave
+
+def shapes(node,tag):
+    """Elements `tag` drawn in the node's coordinates (not inside nested symbols, clip paths or masks)."""
+    for child in node:
+        name=child.tag.rsplit('}',1)[-1]
+        if name==tag:yield child
+        elif name in ('g','a'):yield from shapes(child,tag)

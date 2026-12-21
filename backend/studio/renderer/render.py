@@ -70,6 +70,9 @@ def mark(p,cx,cy,h,kind='herb2'):
 def photo(p,key,x,y,w,h,crop=None):
     a=p.assets.get(key)
     if not a: return False
+    bleed=getattr(p,'bleed',None)
+    # A full-canvas photo in a story drawn with feed geometry fills the whole story canvas.
+    if bleed and (x,y,w,h)==(0,0,p.w,p.h): y,h=bleed
     p.clip('photo-'+str(len(p.assets_used)),('rect',{'x':x,'y':y,'width':w,'height':h}))
     c=crop or {'x':.5,'y':.5,'zoom':1}; zoom=c.get('zoom',1)
     scale=max(w/a['width'],h/a['height'])*zoom
@@ -343,7 +346,7 @@ def render(payload,format_name,output,mode,assets,partners_list):
         if family=='lineup': items=d['lineup'];count=5
         elif family=='schedule' and variant=='schedule': items=d['schedule'];count=3 if h<=1080 else 4
         elif family=='partners': items=selected;count=1 if variant=='spotlight' else 6
-        elif family=='statistics': items=d.get('tableRows',[]);count=7 if format_name=='story' else 4
+        elif family=='statistics': items=d.get('tableRows',[]);count=4  # a v3 story shows the feed composition
         else:items=None
         if items is not None:pages=[items[i:i+count] for i in range(0,len(items),count)] or [[]]
     files=[]; checks=[]
@@ -352,8 +355,9 @@ def render(payload,format_name,output,mode,assets,partners_list):
         p.paper=(family in ('lineup','report','partners','schedule','statistics','club') and project.get('visualStyle')!='photo') if v3 else (project.get('visualStyle')=='editorial') if v2 else family in ('lineup','report','schedule','partners'); p.ink=C['black'] if p.paper else C['white']; p.accent=C['red'] if d['kit']=='A' else '#FF7A18'
         p.mode=mode; p.data=d; p.variant=variant; p.layout=project['layout']; p.kit=d['kit']; p.assets=assets; p.assets_used=[]
         p.story=format_name=='story'; p.family=family
-        p.m=72 if w==1080 else 128; p.top=270 if format_name=='story' else 84; p.bottom=(h-80 if v3 else 1560) if format_name=='story' else h-80
-        p.safe=(260,h-72 if v3 else 1600) if format_name=='story' else (72,h-72)
+        p.m=72 if w==1080 else 128; p.top=270 if format_name=='story' else 84; p.bottom=1560 if format_name=='story' else h-80
+        # v3 stories: Instagram safe band (render_v3.STORY_SAFE); versions 1-2 keep their historical frame.
+        p.safe=((270,1540) if v3 else (260,1600)) if format_name=='story' else (72,h-72)
         p.format_name=format_name
         if v3:
             from render_v3 import compose

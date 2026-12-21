@@ -25,11 +25,12 @@ class CatalogTests(unittest.TestCase):
                                     self.assertFalse(qa['errors']);self.assertNotIn('<text',Path(f['svg']).read_text())
                                     self.assertEqual((f['width'],f['height']),(1080,1920) if fmt=='story' else (1080,1350) if fmt=='feed' else (1080,1080) if fmt=='square' else (1920,1080))
                                     if fmt=='story':
+                                        # Instagram safe band (render_v3.STORY_SAFE); test_story_safe_zone checks marks and symbols.
                                         for element in qa['text']:
-                                            self.assertGreaterEqual(element['bounds'][1],260)
-                                            self.assertLessEqual(element['bounds'][3],1848)
+                                            self.assertGreaterEqual(element['bounds'][1],270)
+                                            self.assertLessEqual(element['bounds'][3],1540)
                                         footer=next(element for element in qa['text'] if element['text']=='PODGLĄD ROBOCZY')
-                                        self.assertGreater(footer['bounds'][1],1600)
+                                        self.assertGreater(footer['bounds'][1],1400)
 
                                 if fmt=='feed' and uniform=='A':geometries.append(Path(r['files'][0]['svg']).read_text())
                 with self.subTest(publication=t['id'],distinct_layouts=True):
@@ -123,15 +124,16 @@ class CatalogTests(unittest.TestCase):
                                     self.assertFalse(r['checks'][0]['errors'])
                                     self.assertTrue(r['files'])
 
-    def test_story_uses_bottom_margin_instead_of_320px_ui_reservation(self):
+    def test_story_footer_stays_above_the_reply_bar(self):
+        # Owner's review of the 20.12.2026 result story: the footer sat under Instagram's reply bar (y≈1700-1760).
         p=next(t for t in self.catalog if t['id']=='final')['projects'][0]
         with tempfile.TemporaryDirectory() as tmp:
             r=render({'project':p},'story',tmp,'preview',{},[])
             self.assertEqual((r['files'][0]['width'],r['files'][0]['height']),(1080,1920))
             self.assertFalse(r['checks'][0]['errors'])
             footer=next(b for b in r['checks'][0]['text'] if b['text']=='PODGLĄD ROBOCZY')
-            self.assertGreater(footer['bounds'][1],1600)
-            self.assertLessEqual(footer['bounds'][3],1848)
+            self.assertGreater(footer['bounds'][1],1400)
+            self.assertLessEqual(footer['bounds'][3],1540)
 
 class OpponentLogoTests(unittest.TestCase):
     """Brand rule M8: the owner's opponent logo replaces the neutral shield on a legible plate."""
