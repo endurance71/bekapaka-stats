@@ -213,12 +213,12 @@
 }
 .safe-top {
   top: 0;
-  height: 13.541667%;
+  height: 13.020833%;
   border-bottom: 1px dashed #ffd15f;
 }
 .safe-bottom {
   bottom: 0;
-  height: 3.75%;
+  height: 13.020833%;
   border-top: 1px dashed #ffd15f;
 }
 .safe-top span,
@@ -231,8 +231,8 @@
   position: absolute;
   left: 6.666667%;
   right: 6.666667%;
-  top: 13.541667%;
-  bottom: 3.75%;
+  top: 13.020833%;
+  bottom: 13.020833%;
   outline: 1px dashed #ffd15f;
   outline-offset: -1px;
 }

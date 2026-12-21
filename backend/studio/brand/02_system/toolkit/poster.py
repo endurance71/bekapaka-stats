@@ -27,7 +27,7 @@ def width(s, size, role='display', spacing=0):
 class Poster:
     def __init__(self, out_dir, id, title, desc, w=1080, h=1350, bg=None):
         self.out = Path(out_dir); self.id = id; self.w, self.h = w, h
-        self.m = TOK['grid']['post']['margin']; self.safe = (260, 1600) if h == 1920 else (30, h-30); self.boxes = []; self.protected = []
+        self.m = TOK['grid']['post']['margin']; self.safe = (TOK['grid']['story']['safeTop'], TOK['grid']['story']['safeBottom']) if h == 1920 else (30, h-30); self.boxes = []; self.protected = []
         self.root = el('svg', width=w, height=h, viewBox=f'0 0 {w} {h}')
         for tag, v in (('title', title), ('desc', desc)):
             n = el(tag); n.text = v; self.root.append(n)

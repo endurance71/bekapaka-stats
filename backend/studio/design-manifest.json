@@ -1,9 +1,9 @@
 {
   "version": "3.0.0",
-  "sha256": "3b8628837085e527ff2d2e122e2003dda01cfcc0fcb4e27777328aa5d6ff971c",
+  "sha256": "da98355f8d8510a740e666be404ef3ec42e049d31b8d6ffb697ec208cd1a9c66",
   "files": {
-    "renderer/render.py": "136048d12fcccea916cb91488e1a27a35c898c8cb817e26a23b0d154bfb3cc75",
-    "renderer/render_v3.py": "3335cedf12a1b9af75513bb86aa529ecc9fffc048a5c08a34c1f184fa0c775c5",
+    "renderer/render.py": "9da9eeadb4a36cb6a05958456abbd1c6a7f5b426679250a89b67c315d513ed26",
+    "renderer/render_v3.py": "f82f486bbb23bfa765ce5b65f526bdaa337749ead8b0fb18e67425d42b337f6c",
     "renderer/render_v2.py": "5622d6ea6a640f51e269ca291c772b0a75c76237d7ce5483086ca3cc6718ef2d",
     "renderer/references/core.py": "2b37f4a4992567899ccb83b22d8b6de77c28e5356c8414f899da09628c92ad27",
     "renderer/references/kit_b.py": "a134575623a73b448a534b755edde7ce871c380721278a8e4c8853fd98a768b1",
@@ -13,7 +13,7 @@
     "contracts.js": "de8817e2c8602592c8fd5971374ceb525748609e597acdc17c1f8b8a0b4b8a38",
     "validation.js": "5d1bf4b0d432329e1b8e2faf2b93fa8abe0d23b418b4a3c280eaacb29b1a88c9",
     "material-context.js": "022cd4bd5cd02928be36c4e16067910ad7b85248ef725a6063f1ae72fec0904e",
-    "composition-specs.json": "5c0abd4186fc5ceec092123eda1b62861cd6aa54646d38cf30880d50ebe664db",
+    "composition-specs.json": "3f5a597fda70129a7b3781ef0565b74e8560efaa8c27415c826062bd6c45de01",
     "backgrounds/09-luk-za-trzy.png": "4e48b0d6151da8ee722e418e4de2461ee005111943b3d384ed476ee44ef259fb",
     "design-variants.js": "b36922438f445d871804deaf4f5581889aec31945b85b60137908ee173c0c6ce",
     "renderer/variants/__init__.py": "c58c15fcca1fe19b3aba822f956b77f3e7ef6b6af4315381cb3e3facbc43b54b",
