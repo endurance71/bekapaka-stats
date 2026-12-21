@@ -84,13 +84,13 @@ export default function SocialPreview({ src, alt, format, platform, safeZones, c
     />
   );
   const guide = story && safeZones && (
-    <div className="social-safe-guide" aria-label="Strefa informacji: 72–1008 px poziomo, 270–1540 px pionowo">
+    <div className="social-safe-guide" aria-label="Strefa informacji: 72–1008 px poziomo, 250–1670 px pionowo">
       <div className="safe-top">
-        <span>Górny interfejs · 270 px</span>
+        <span>Górny interfejs · 250 px</span>
       </div>
       <div className="safe-center" />
       <div className="safe-bottom">
-        <span>Dolny interfejs · od 1540 px</span>
+        <span>Dolny interfejs · 250 px</span>
       </div>
     </div>
   );

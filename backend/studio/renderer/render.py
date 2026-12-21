@@ -357,7 +357,7 @@ def render(payload,format_name,output,mode,assets,partners_list):
         p.story=format_name=='story'; p.family=family
         p.m=72 if w==1080 else 128; p.top=270 if format_name=='story' else 84; p.bottom=1560 if format_name=='story' else h-80
         # v3 stories: Instagram safe band (render_v3.STORY_SAFE); versions 1-2 keep their historical frame.
-        p.safe=((270,1540) if v3 else (260,1600)) if format_name=='story' else (72,h-72)
+        p.safe=((250,1670) if v3 else (260,1600)) if format_name=='story' else (72,h-72)
         p.format_name=format_name
         if v3:
             from render_v3 import compose

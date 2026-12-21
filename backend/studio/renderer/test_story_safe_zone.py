@@ -1,5 +1,5 @@
-"""Story safe zones (1080×1920): Instagram's account bar covers the top ~14% and the reply bar and swipe UI the
-bottom ~20%. Every text, mark, protection zone, symbol (wordmark, icons) and the footer stripes of every v3 story
+"""Story safe zones (1080×1920, owner's rule of 21.12.2026): the top 250 px and the bottom 250 px stay free of text
+and key elements (account bar, reply bar). Every text, mark, protection zone, symbol (wordmark, icons) and the footer stripes of every v3 story
 composition stays between STORY_SAFE; material and full-frame photos may still bleed to the canvas edges."""
 import unittest,tempfile,json,subprocess,re
 import xml.etree.ElementTree as ET
@@ -34,7 +34,7 @@ class StorySafeZoneTests(unittest.TestCase):
     def setUpClass(cls):
         cls.catalog=json.loads(subprocess.check_output(['node','studio/catalog-fixtures.js'],cwd=ROOT,text=True))
     def test_band_matches_instagram(self):
-        self.assertGreaterEqual(TOP,250);self.assertLessEqual(BOTTOM,1540)
+        self.assertEqual(STORY_SAFE,(250,1670))
         tokens=json.loads((ROOT/'studio/brand/02_system/tokens.json').read_text())['grid']['story']
         self.assertEqual((tokens['safeTop'],tokens['safeBottom']),STORY_SAFE)
     def test_every_story_composition_keeps_text_and_marks_in_the_band(self):

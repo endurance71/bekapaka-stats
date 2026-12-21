@@ -516,11 +516,10 @@ def compose(p,part,index):
     foot(p)
     if frame:frame()
 
-# Instagram/Facebook story: the account bar covers the top ~14% and the reply bar and swipe UI the bottom ~20%.
-# Text, marks, stripes and the wordmark stay between STORY_SAFE; material and full-frame photos still bleed.
-# The story shows the feed composition (its own information area 72-1278) moved down by STORY_SHIFT: the feed's
-# content height fits the safe band, so nothing is scaled and every type keeps its minimum size.
-STORY_SAFE=(270,1540); STORY_SHIFT=210; FEED_H=1350
+# Instagram/Facebook story (owner's rule, 21.12.2026): the top 250 px and the bottom 250 px carry no text, marks,
+# stripes or wordmark; material and full-frame photos still bleed. The story shows the feed composition (its own
+# information area 72-1278) centred in the band by STORY_SHIFT: nothing is scaled, every type keeps its minimum size.
+STORY_SAFE=(250,1670); STORY_SHIFT=285; FEED_H=1350
 
 def story_frame(p):
     """Switch the poster to feed geometry for the content layers; the returned call moves them into the story band."""

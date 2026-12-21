@@ -25,12 +25,12 @@ class CatalogTests(unittest.TestCase):
                                     self.assertFalse(qa['errors']);self.assertNotIn('<text',Path(f['svg']).read_text())
                                     self.assertEqual((f['width'],f['height']),(1080,1920) if fmt=='story' else (1080,1350) if fmt=='feed' else (1080,1080) if fmt=='square' else (1920,1080))
                                     if fmt=='story':
-                                        # Instagram safe band (render_v3.STORY_SAFE); test_story_safe_zone checks marks and symbols.
+                                        # Story safe band 250-1670 (render_v3.STORY_SAFE); test_story_safe_zone checks marks and symbols.
                                         for element in qa['text']:
-                                            self.assertGreaterEqual(element['bounds'][1],270)
-                                            self.assertLessEqual(element['bounds'][3],1540)
+                                            self.assertGreaterEqual(element['bounds'][1],250)
+                                            self.assertLessEqual(element['bounds'][3],1670)
                                         footer=next(element for element in qa['text'] if element['text']=='PODGLĄD ROBOCZY')
-                                        self.assertGreater(footer['bounds'][1],1400)
+                                        self.assertGreater(footer['bounds'][1],1450)
 
                                 if fmt=='feed' and uniform=='A':geometries.append(Path(r['files'][0]['svg']).read_text())
                 with self.subTest(publication=t['id'],distinct_layouts=True):
@@ -132,8 +132,8 @@ class CatalogTests(unittest.TestCase):
             self.assertEqual((r['files'][0]['width'],r['files'][0]['height']),(1080,1920))
             self.assertFalse(r['checks'][0]['errors'])
             footer=next(b for b in r['checks'][0]['text'] if b['text']=='PODGLĄD ROBOCZY')
-            self.assertGreater(footer['bounds'][1],1400)
-            self.assertLessEqual(footer['bounds'][3],1540)
+            self.assertGreater(footer['bounds'][1],1450)
+            self.assertLessEqual(footer['bounds'][3],1670)
 
 class OpponentLogoTests(unittest.TestCase):
     """Brand rule M8: the owner's opponent logo replaces the neutral shield on a legible plate."""
