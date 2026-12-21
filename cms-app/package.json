@@ -37,6 +37,15 @@
   },
   "overrides": {
     "handlebars": "^4.7.10",
-    "dompurify": "^3.4.17"
+    "dompurify": "^3.4.17",
+    "@strapi/strapi": {
+      "vite": "6.4.6",
+      "@vitejs/plugin-react-swc": {
+        "vite": "^7.3.8"
+      },
+      "@tailwindcss/vite": {
+        "vite": "^7.3.8"
+      }
+    }
   }
 }
