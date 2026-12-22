@@ -155,6 +155,13 @@ export const sponsors: SponsorItem[] = [
     logoUrl: '/images/partners/shipapp.png',
     logoBgColor: '#ffffff',
     logoFit: 'contain'
+  },
+  {
+    id: 's-17',
+    name: 'Usługi Projektowe mgr inż. Dariusz Jabłoński',
+    slug: 'uslugi-projektowe-dariusz-jablonski',
+    websiteUrl: '',
+    order: 16
   }
 ].map((item) => sponsorSchema.parse(item))
 

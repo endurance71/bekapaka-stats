@@ -96,3 +96,7 @@ Oryginałów nadal brak, więc oba znaki odtworzono z rastrów (pliki robocze i 
 - **CERTE** → `site/public/images/partners/certe.svg`. Krój nieznany: sprawdzono kroje systemowe, URW (Nimbus Roman, C059, P052, Bookman) i darmowe Garamondy/Caslony — najlepsze dopasowanie Times / Nimbus Roman tylko 77 % (inne R, E i szeryfy T). Dlatego obrys z rastra 517×100 w 16× rozdzielczości; oba „E” uśrednione do jednego kształtu. Kolor #9d0a31.
 - Studio i repo marki: `logo-raster/logo-00.png` (1855×490) i `logo-09.png` (1711×378, sam znak bez nieaktualnego podpisu „Ireneusz Szczepaniak”) wyrenderowane z wektorów; SVG w `BeKaPaKa - brand/02_system/partnerzy/logo-vector/`.
 - To rekonstrukcje — oryginalne pliki od firm nadal mile widziane.
+
+## Aktualizacja 22.12.2026 — Usługi Projektowe mgr inż. Dariusz Jabłoński
+
+Nowy, 16. partner (`s-17`), dodany na prośbę klubu. Klub ma tylko zrzut wizytówki (645 × 369 px) z rysunkiem domu, bez pliku logo, dlatego kafel pokazuje pełną nazwę, jak u innych partnerów bez znaku. Danych kontaktowych z wizytówki nie publikujemy bez zgody partnera. Do uzupełnienia, gdy partner przekaże logo.
