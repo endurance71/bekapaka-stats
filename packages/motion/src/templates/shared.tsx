@@ -63,7 +63,7 @@ export const Matchup: React.FC<{ len: number }> = ({ len }) => {
           <polygon points={`${-200 + off},${1070 + off * 0.45} ${1280 + off},${410 + off * 0.45} 1400,2100 -200,2100`} fill={C.redDark} opacity={0.5} />
         </svg>
         <Crest style={{ width: 430, left: 100, top: 300, transform: `translateX(${(1 - crest) * -800}px) rotate(${(1 - crest) * -6}deg)` }} />
-        <Rival svg={parts.rival} width={330} style={{ left: 680, top: 740, transform: `translateX(${(1 - rival) * 800}px) rotate(${(1 - rival) * 6}deg)` }} />
+        <Rival svg={parts.rival} box={parts.boxes.rival} width={330} style={{ left: 680, top: 740, transform: `translateX(${(1 - rival) * 800}px) rotate(${(1 - rival) * 6}deg)` }} />
         <Label text={m.opponent.toUpperCase()} f={f} at={14} y={1150} size={50} />
       </Push>
       <div style={{

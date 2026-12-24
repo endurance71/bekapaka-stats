@@ -72,7 +72,7 @@ const Circle: React.FC<{ len: number }> = ({ len }) => {
           <circle cx={540} cy={960} r={300 * ring} fill={C.red} opacity={0.12} />
         </svg>
         <Crest style={{ width: 420, left: 30, top: 750, transform: `translateX(${(1 - crest) * -700}px)` }} />
-        <Rival svg={parts.rival} width={340} style={{ left: 700, top: 770, transform: `translateX(${(1 - rival) * 700}px)` }} />
+        <Rival svg={parts.rival} box={parts.boxes.rival} width={340} style={{ left: 700, top: 770, transform: `translateX(${(1 - rival) * 700}px)` }} />
         <Label text="BEKAPAKA" f={f} at={16} y={1240} size={44} align="left" x={110} maxWidth={400} />
         <Label text={m.opponent.toUpperCase()} f={f} at={18} y={1240} size={44} align="left" x={600} maxWidth={420} />
       </Push>
