@@ -10,11 +10,11 @@
     "metrics": "../../backend/studio/.venv/bin/python scripts/font-metrics.py"
   },
   "dependencies": {
-    "@remotion/cli": "4.0.534",
-    "@remotion/motion-blur": "4.0.534",
+    "@remotion/cli": "4.0.551",
+    "@remotion/motion-blur": "4.0.551",
     "react": "19.2.0",
     "react-dom": "19.2.0",
-    "remotion": "4.0.534"
+    "remotion": "4.0.551"
   },
   "devDependencies": {
     "@types/react": "19.2.0",
