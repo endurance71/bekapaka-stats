@@ -8,7 +8,7 @@ Aplikacja działa na **OVH VPS** (`51.210.102.167`) obok backendu MOYA.
 
 Docelowe domeny: `bekapaka.pl`, `www.bekapaka.pl`, `panel.bekapaka.pl`, `cms.bekapaka.pl` (reverse proxy: Caddy).
 
-**Dla agentów AI i deployu:** [docs/vps-runbook.md](docs/vps-runbook.md), [docs/vps-optimization.md](docs/vps-optimization.md), [VPS-dane/README.md](VPS-dane/README.md) oraz [AGENTS.md](AGENTS.md).
+**Dla agentów AI i deployu:** [docs/vps-runbook.md](docs/vps-runbook.md), [docs/vps-optimization.md](docs/vps-optimization.md) oraz [AGENTS.md](AGENTS.md).
 
 ## 🛠 Deployment & CI/CD
 

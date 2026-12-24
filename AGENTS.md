@@ -7,10 +7,12 @@ Przed pracą na VPS lub deployem produkcyjnym **przeczytaj**:
 3. **[docs/security-rotation.md](docs/security-rotation.md)** — rotacja sekretów po wycieku (JWT, DB, CMS, cron)
 4. **[docs/scraping.md](docs/scraping.md)** — Scrapling, `kalk_sync.py`, import KALK v2, audyt, backfill
 5. **[docs/ai-match-analysis-plan.md](docs/ai-match-analysis-plan.md)** — plan analizy meczów (Gemini, tekst, cache w DB)
-6. **[VPS-dane/README.md](VPS-dane/README.md)** — skrót dostępu i mapa folderów na serwerze
-7. **[docs/docker-deploy.md](docs/docker-deploy.md)** — CI/CD i obrazy Docker
-8. **[docs/ai-engine.md](docs/ai-engine.md)** — silnik AI (API ↔ Claude Agent SDK), MCP dla Claude Code, zasady uwierzytelniania
-9. **[packages/motion/README.md](packages/motion/README.md)** — wzory filmów (Remotion): zapowiedzi meczów z faktów publikacji i grafiki Studio
+6. **[docs/docker-deploy.md](docs/docker-deploy.md)** — CI/CD i obrazy Docker
+
+Gdy zadanie dotyczy tego obszaru, przeczytaj też:
+
+- **[docs/ai-engine.md](docs/ai-engine.md)** — silnik AI (API ↔ Claude Agent SDK), MCP dla Claude Code, zasady uwierzytelniania
+- **[packages/motion/README.md](packages/motion/README.md)** — wzory filmów (Remotion): zapowiedzi meczów z faktów publikacji i grafiki Studio
 
 Reguły Cursor (auto): `.cursor/rules/vps-moya-deployment.mdc`, `.cursor/rules/no-ai-labels.mdc`
 

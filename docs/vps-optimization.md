@@ -158,5 +158,4 @@ Jeśli podczas deployu RAM spada poniżej progu krytycznego — odłóż wdroże
 
 - [vps-runbook.md](./vps-runbook.md) — SSH, MOYA, Caddy, DNS, cron KALK
 - [docker-deploy.md](./docker-deploy.md) — GitHub Actions, GHCR
-- [VPS-dane/README.md](../VPS-dane/README.md) — skrót dostępu
 - [AGENTS.md](../AGENTS.md) — lista dokumentów dla agentów AI
