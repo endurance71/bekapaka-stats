@@ -1,7 +1,7 @@
 import React from 'react';
 import { AbsoluteFill, continueRender, delayRender, Easing, Img, interpolate, staticFile, useCurrentFrame } from 'remotion';
 import { CameraMotionBlur } from '@remotion/motion-blur';
-import { fitSize } from './match';
+import { Box, fitSize } from './match';
 
 // Fonty marki z public/brand (kopiuje je scripts/prepare.mjs z backend/studio/brand).
 const fontsReady = delayRender('fonts');
@@ -166,7 +166,12 @@ export const Count: React.FC<{ to: number; f: number; at: number; dur?: number }
 /** Herb 2.0 z napisem BOBOLICE - jedyny znak klubu we wzorach. */
 export const Crest: React.FC<{ style?: React.CSSProperties }> = ({ style }) => <Img src={brand('herb2-kolor.svg')} style={{ position: 'absolute', ...style }} />;
 
-/** Znak rywala wycięty z grafiki Studio (logo z rejestru albo tarcza ze skrótem). */
-export const Rival: React.FC<{ svg: string; style?: React.CSSProperties; width: number }> = ({ svg, style, width }) => (
-  <svg viewBox="660 596 300 330" width={width} height={(width * 330) / 300} style={{ position: 'absolute', ...style }} dangerouslySetInnerHTML={{ __html: svg }} />
-);
+/**
+ * Znak rywala wycięty z grafiki Studio (logo z rejestru albo tarcza ze skrótem). Okno 300×330 idzie za położeniem
+ * znaku na planszy (`parts.boxes.rival`); szersze logo zmniejsza się do szerokości okna.
+ */
+export const Rival: React.FC<{ svg: string; box: Box; style?: React.CSSProperties; width: number }> = ({ svg, box: [x0, y0, x1, y1], style, width }) => {
+  const k = Math.max(1, (x1 - x0) / 300);
+  const view = [(x0 + x1) / 2 - 150 * k, (y0 + y1) / 2 - 174 * k, 300 * k, 330 * k];
+  return <svg viewBox={view.join(' ')} width={width} height={(width * 330) / 300} style={{ position: 'absolute', overflow: 'visible', ...style }} dangerouslySetInnerHTML={{ __html: svg }} />;
+};

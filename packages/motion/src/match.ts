@@ -100,10 +100,14 @@ export function fitSize(text: string, size: number, maxWidth: number, role: Role
 }
 
 // ---------- części grafiki Studio ----------
+/** Ramka elementu na planszy 1080×1920: [x0, y0, x1, y1]. */
+export type Box = [number, number, number, number];
 export type Parts = {
   defs: string; materialFile: string; materialTint: string; seams: string; ribbon: string; date: string;
   crest: string; rival: string; vs: string; chevrons: string[]; nameUs: string; nameThem: string;
   panelFill: string; panelLine: string; time: string; venue: string; entry: string; stripes: string[]; foot: string;
+  /** Położenie elementów z grafiki Studio (split.py); z niego wynikają maski i punkty skalowania. */
+  boxes: Record<'ribbon' | 'crest' | 'rival' | 'vs' | 'chevrons' | 'panel' | 'panelLine' | 'time', Box> & { stripes: Box[] };
 };
 const cache = new Map<string, Promise<Parts>>();
 export function useParts(posterId: string): Parts | null {
@@ -114,6 +118,9 @@ export function useParts(posterId: string): Parts | null {
       cache.set(posterId, fetch(staticFile(`generated/${posterId}/parts.json`)).then((r) => {
         if (!r.ok) throw new Error(`Brak public/generated/${posterId} - uruchom npm run prepare-match`);
         return r.json();
+      }).then((p: Parts) => {
+        if (!p.boxes) throw new Error(`Stare części w public/generated/${posterId} - uruchom ponownie npm run prepare-match`);
+        return p;
       }));
     }
     cache.get(posterId)!.then((p) => { setParts(p); continueRender(handle); }).catch(cancelRender);
