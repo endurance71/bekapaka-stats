@@ -1,6 +1,6 @@
 # Wzory filmów BeKaPaKa (`packages/motion`)
 
-Pięć wzorów zapowiedzi meczu jako krótkie filmy 9:16 (1080×1920, 30 kl./s, bez dźwięku) na Remotion 4.0.534.
+Pięć wzorów zapowiedzi meczu jako krótkie filmy 9:16 (1080×1920, 30 kl./s, bez dźwięku) na Remotion 4.0.551.
 Właściciel zaakceptował wszystkie 2026-11-02 na meczu z Grubik Team. Film opowiada historię meczu w cięciach
 i kończy się grafiką zapowiedzi ze Studio, więc typografia planszy końcowej jest ta sama co w publikacji.
 
