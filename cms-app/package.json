@@ -45,6 +45,11 @@
     "htmlparser2": {
       "domutils": "4.1.2"
     },
-    "glob@^13.0.0": "14.0.9"
+    "@strapi/core": {
+      "glob": "14.0.9"
+    },
+    "rimraf@6": {
+      "glob": "14.0.9"
+    }
   }
 }
